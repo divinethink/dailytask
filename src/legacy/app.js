@@ -528,7 +528,9 @@ function App() {
       // একই family/profile/records auto-load হওয়া নিশ্চিত করতে, member
       // লোড করার আগেই (Google-linked থাকলে) account-এর সংরক্ষিত family
       // code দিয়ে local code sync করে নেওয়া হচ্ছে।
+      dtMark("boot১ syncFamilyCodeWithAccount শুরু");
       await syncFamilyCodeWithAccount();
+      dtMark("boot১ ✓");
       // Switch prep (Step 1): migrationState listener attach করার আগে
       // ensureFamilyCodeMapping() await করা হচ্ছে (Performance Audit fix,
       // ২২ আগস্ট ২০২৬: আগে এখানে একটি non-blocking fire-and-forget কলও
@@ -538,7 +540,9 @@ function App() {
       // মুহূর্তে server-এর সাথে out-of-sync/stale থাকতে পারে (self-heal
       // সম্পন্ন না হওয়া পর্যন্ত)। getFamilyId() এখানে কল করার আগে সেই
       // self-heal সম্পন্ন হয়েছে কিনা নিশ্চিত করতে এই awaited কলটি প্রয়োজন।
+      dtMark("boot২ ensureFamilyCodeMapping শুরু");
       await ensureFamilyCodeMapping();
+      dtMark("boot২ ✓");
       // §Performance Fix(২২ আগস্ট ২০২৬, Finding #2 ধাপ ১) — families/{id}
       // এখন এখানে একবারই fetch হয় (self-heal-পরবর্তী, সঠিক familyId দিয়ে);
       // আগের redundant non-awaited "Phase A prep" fire-and-forget কলটি
@@ -549,15 +553,21 @@ function App() {
       // claimFirstAdminIfEligible — তিনটিতেই thread হয় (প্রতিটি write-এর
       // পর in-memory state আপডেট হয়ে পরের ধাপে যায়), ফলে এই চেইনে আগে
       // ৫টা আলাদা `.get()` লাগত, এখন ১টা।
+      dtMark("boot৩ getDoc(family) শুরু");
       const initialFamSnap = await getDoc(familyDocRef());
+      dtMark("boot৩ ✓");
       let famState = { exists: initialFamSnap.exists(), data: initialFamSnap.exists() ? initialFamSnap.data() : null };
       // §৫ fix: familyId self-heal সম্পন্ন হওয়ার পরই family doc নিশ্চিত
       // (idempotent — আগে থেকে থাকলে no-op) ও dataCollectionName cache
       // পূরণ করা হচ্ছে — এর পরের যেকোনো read/write (migrateMembersIfNeeded
       // থেকে শুরু করে) getCollectionName()-এর সঠিক, familyCode-independent
       // মান পাবে।
+      dtMark("boot৪ ensureFamilyMeta শুরু");
       famState = await ensureFamilyMeta(famState);
+      dtMark("boot৪ ✓");
+      dtMark("boot৫ ensureDataCollectionName শুরু");
       famState = await ensureDataCollectionName(famState);
+      dtMark("boot৫ ✓");
       // Legacy read-rule gate fix: ব্র্যান্ড-নতুন/একা (auto-generated,
       // adminUids:[]) family-তে আগে শুধু "custom code সেট" বা "Google
       // link" trigger-এ admin claim হতো — legacy read-gate deploy হওয়ার
@@ -567,7 +577,9 @@ function App() {
       // হলো — বিদ্যমান শেয়ার্ড family-তে (adminUids ইতিমধ্যে অ-খালি)
       // কোনো প্রভাব নেই (ফাংশন internally no-op করে), Rules-এর
       // "প্রথম-আসা" নিয়ম অপরিবর্তিত।
+      dtMark("boot৬ claimFirstAdminIfEligible শুরু");
       await claimFirstAdminIfEligible(famState);
+      dtMark("boot৬ ✓");
       // Legacy read-rule gate prep — non-blocking, best-effort; dataCollectionName
       // cache পূরণ হওয়ার পরই কল করা হচ্ছে (getCollectionName()-এর সঠিক মান
       // দরকার), কিন্তু boot এর জন্য অপেক্ষা করে না।
@@ -677,7 +689,9 @@ function App() {
       } catch {}
       let m;
       try {
+        dtMark("boot৭ migrateMembersIfNeeded শুরু");
         m = await migrateMembersIfNeeded(bootMigrationState);
+        dtMark("boot৭ ✓");
       } catch (err) {
         if (err && err.accessDenied) {
           // অনুমোদিত না হলে (permission-denied) সরাসরি "অপেক্ষা" স্ক্রিন।

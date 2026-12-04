@@ -102,13 +102,18 @@ function SearchPanel({ meta, onOpen, script, font }) {
 
   const start = useCallback(() => {
     setSt({ status: "loading", done: 0 });
-    loadSearchIndex(surahs, undefined, (done) => { if (aliveRef.current) setSt({ status: "loading", done }); })
+    loadSearchIndex(surahs, undefined, (done) => { if (aliveRef.current) setSt({ status: "loading", done }); }, undefined, script)
       .then((idx) => { if (aliveRef.current && idx) { setIndex(idx); setSt({ status: "ready", done: 114 }); } })
       .catch(() => { if (aliveRef.current) setSt({ status: "error", done: 0 }); });
-  }, [surahs]);
+  }, [surahs, script]);
 
   // আগে নামানো থাকলে নিজে থেকেই ইনডেক্স তৈরি (ক্যাশ থেকে, নেট লাগে না)।
-  useEffect(() => { packComplete().then((ok) => { if (ok && aliveRef.current) start(); }); }, [start]);
+  // লেখা-ধরন বদলালে আগের "সম্পন্ন" অবস্থা বাতিল; নতুন লেখার ফাইলও নামানো আছে কিনা দেখে তবেই ready।
+  useEffect(() => {
+    setSt({ status: "idle", done: 0 });
+    setIndex(null);
+    packComplete(undefined, script).then((ok) => { if (ok && aliveRef.current) start(); });
+  }, [start, script]);
 
   const query = dq.trim();
   const ref = query ? parseRef(query, surahs) : null;
@@ -133,7 +138,7 @@ function SearchPanel({ meta, onOpen, script, font }) {
       "aria-label": "কুরআনে খুঁজুন",
     }),
     st.status === "idle" && h("div", { className: "rounded-xl border bg-white p-3 mb-3 text-sm", style: CARD },
-      h("p", { className: "mb-2 text-gray-700" }, "আরবি বা বাংলা শব্দ খুঁজতে পুরো কুরআন একবার ফোনে নামাতে হবে (প্রায় ৭৫০ KB)। নামানোর পর ইন্টারনেট ছাড়াই পুরো কুরআন পড়া ও খোঁজা যাবে।"),
+      h("p", { className: "mb-2 text-gray-700" }, "আরবি বা বাংলা শব্দ খুঁজতে পুরো কুরআন একবার ফোনে নামাতে হবে (প্রায় ১ MB)। নামানোর পর ইন্টারনেট ছাড়াই পুরো কুরআন পড়া ও খোঁজা যাবে।"),
       h("button", { type: "button", onClick: start, className: "px-4 rounded-xl text-sm font-semibold text-white", style: { minHeight: 44, background: PRIMARY } }, "ডাউনলোড করুন")
     ),
     st.status === "loading" && h("div", { className: "rounded-xl border bg-white p-3 mb-3 text-sm", style: CARD },

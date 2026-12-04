@@ -13,6 +13,7 @@ import {
 } from "firebase/firestore";
 import { getAuth } from "firebase/auth";
 import { getAnalytics, logEvent } from "firebase/analytics";
+import { dtOn, dtLog } from "./dtDebug.js";
 import { initializeAppCheck, ReCaptchaV3Provider, getToken as getAppCheckToken } from "firebase/app-check";
 
 // Firebase Setup
@@ -87,6 +88,15 @@ const appCheckInstance = initializeAppCheck(app, {
   provider: new ReCaptchaV3Provider(import.meta.env.VITE_RECAPTCHA_SITE_KEY),
   isTokenAutoRefreshEnabled: true
 });
+
+// ডিবাগ-চালু থাকলেই: App Check টোকেন আনতে কত সময় লাগছে/ব্যর্থ হচ্ছে কিনা লগে (Firebase নিজেও একই টোকেন চায়, তাই বাড়তি রিকোয়েস্ট নেই)।
+if (dtOn()) {
+  const _t0 = Date.now();
+  getAppCheckToken(appCheckInstance, false).then(
+    () => dtLog("App Check টোকেন ✓ " + (Date.now() - _t0) + "ms"),
+    (e) => dtLog("App Check টোকেন ✗ " + (e && (e.code || e.message)) + " " + (Date.now() - _t0) + "ms")
+  );
+}
 
 // --- Diagnostic helper(১৩ সেপ্টেম্বর ২০২৬, owner-reported sudden Google
 // Sign-in/Add-Member ব্যর্থতা ইনসিডেন্ট-এর পরে) ---

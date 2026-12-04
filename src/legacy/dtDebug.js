@@ -15,6 +15,8 @@ const lines = [];
 const seen = new Set();
 const ms = () => Math.round(performance.now());
 
+export const dtOn = () => ON;
+
 export function dtLog(msg) {
   if (!ON) return;
   lines.push(ms() + "ms  " + msg);

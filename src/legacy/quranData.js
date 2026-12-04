@@ -119,7 +119,12 @@ const indexCache = new Map();
 
 // সব সূরা (আরবি + অনুবাদ) নামায়। SW-এর cache-first নিয়মে ফাইলগুলো `quran-v1`-এ জমে — অফলাইনে পড়া যায়।
 // একটাও ব্যর্থ হলে throw (যেগুলো নেমেছে সেগুলো থেকে যায়; আবার চাপলে বাকিটা নামে)।
-export async function downloadAll(surahs, trId = DEFAULT_TRANSLATION, onProgress, isAlive) {
+// extra = আরবির আরেকটা লেখা-ধরন (উসমানি ইত্যাদি) যা পাঠক এখন ব্যবহার করছেন; সরল লেখার পাশাপাশি এটাও নামে, নইলে অফলাইনে ওই লেখার সূরা খোলে না।
+const extraScript = (script) => (script && script !== DEFAULT_SCRIPT && scriptById(script) ? script : null);
+const packFlagValue = (trId, script) => { const x = extraScript(script); return x ? trId + ":" + x : trId; };
+
+export async function downloadAll(surahs, trId = DEFAULT_TRANSLATION, onProgress, isAlive, script) {
+  const extra = extraScript(script);
   const out = new Array(surahs.length);
   let next = 0;
   let done = 0;
@@ -130,6 +135,7 @@ export async function downloadAll(surahs, trId = DEFAULT_TRANSLATION, onProgress
       const k = next++;
       try {
         out[k] = await loadSurah(surahs[k], trId);
+        if (extra) await loadSurah(surahs[k], trId, extra);
       } catch (e) {
         failed = true;
         throw e;
@@ -140,28 +146,33 @@ export async function downloadAll(surahs, trId = DEFAULT_TRANSLATION, onProgress
   };
   await Promise.all(Array.from({ length: CONCURRENCY }, worker));
   if (isAlive && !isAlive()) return null;
-  try { window.localStorage.setItem(PACK_FLAG, trId); } catch (e) { /* ignore */ }
+  try { window.localStorage.setItem(PACK_FLAG, packFlagValue(trId, script)); } catch (e) { /* ignore */ }
   return out;
 }
 
 // ডিভাইসে সব ফাইল আছে কি? Cache API থাকলে সেটাই প্রমাণ; না থাকলে (পুরনো ব্রাউজার) আগের সফল-নামানোর চিহ্ন।
-export async function packComplete(trId = DEFAULT_TRANSLATION) {
+export async function packComplete(trId = DEFAULT_TRANSLATION, script) {
+  const extra = extraScript(script);
   try {
     if (typeof caches !== "undefined") {
       const cache = await caches.open(QURAN_CACHE);
       const keys = await cache.keys();
       const re = new RegExp("/quran/v1/(ar/\\d{3}|tr/" + trId + "/\\d{3})\\.json$");
-      return keys.filter((r) => re.test(new URL(r.url).pathname)).length >= 228;
+      const okBase = keys.filter((r) => re.test(new URL(r.url).pathname)).length >= 228;
+      if (!okBase || !extra) return okBase;
+      const reX = new RegExp("/quran/v1/" + scriptById(extra).dir + "/\\d{3}\\.json$");
+      return keys.filter((r) => reX.test(new URL(r.url).pathname)).length >= 114;
     }
   } catch (e) { /* নিচের চিহ্নে ফিরে যাই */ }
-  try { return window.localStorage.getItem(PACK_FLAG) === trId; } catch (e) { return false; }
+  try { return window.localStorage.getItem(PACK_FLAG) === packFlagValue(trId, script); } catch (e) { return false; }
 }
 
 // সার্চ-ইনডেক্স (একবার বানিয়ে মেমোরিতে)। ডেটা না নামানো থাকলে এই কলই নামায়।
-export function loadSearchIndex(surahs, trId = DEFAULT_TRANSLATION, onProgress, isAlive) {
-  if (indexCache.has(trId)) return indexCache.get(trId);
-  const p = downloadAll(surahs, trId, onProgress, isAlive).then((all) => (all ? buildSearchIndex(all) : null));
-  p.then((idx) => { if (!idx) indexCache.delete(trId); }, () => indexCache.delete(trId));
-  indexCache.set(trId, p);
+export function loadSearchIndex(surahs, trId = DEFAULT_TRANSLATION, onProgress, isAlive, script) {
+  const ck = packFlagValue(trId, script);
+  if (indexCache.has(ck)) return indexCache.get(ck);
+  const p = downloadAll(surahs, trId, onProgress, isAlive, script).then((all) => (all ? buildSearchIndex(all) : null));
+  p.then((idx) => { if (!idx) indexCache.delete(ck); }, () => indexCache.delete(ck));
+  indexCache.set(ck, p);
   return p;
 }
