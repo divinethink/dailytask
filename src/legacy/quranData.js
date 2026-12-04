@@ -1,7 +1,6 @@
 // quranData.js — কুরআন-ডেটার data-layer: অ্যাপের নিজের হোস্ট (/quran/v1/…) থেকে on-demand fetch।
 // ক্যাশ: ব্রাউজারে in-memory + sw.js-এর আলাদা `quran-v1` cache (অফলাইনে পড়া যায়)।
 // ব্যর্থ হলে throw — UI error-state দেখায়; অনির্দিষ্ট loading নয় (timeout + এক বার retry)।
-import { dtLog } from "./dtDebug.js";
 import { QURAN_BASE, DEFAULT_TRANSLATION, pad3, parseSurahPayload, parseWbwPayload, buildSearchIndex } from "./quranCore.js";
 import { scriptById, DEFAULT_SCRIPT } from "./quranFonts.js";
 import { validateTafsirPayload } from "./quranTafsir.js";
@@ -19,15 +18,12 @@ async function getJson(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = ctl ? setTimeout(() => ctl.abort(), TIMEOUT_MS) : null;
-    const t0 = Date.now();
     try {
       const res = await fetch(url, ctl ? { signal: ctl.signal } : undefined);
       if (!res.ok) throw new Error("HTTP " + res.status);
       const j = await res.json();
-      dtLog("কুরআন ✓ " + url.replace(/^.*\/quran\/v1\//, "") + " " + (Date.now() - t0) + "ms (চেষ্টা " + (attempt + 1) + ", অনলাইন=" + navigator.onLine + ")");
       return j;
     } catch (e) {
-      dtLog("কুরআন ✗ " + url.replace(/^.*\/quran\/v1\//, "") + " → " + (e && e.message) + " " + (Date.now() - t0) + "ms (চেষ্টা " + (attempt + 1) + ", অনলাইন=" + navigator.onLine + ")");
       lastErr = e;
       if (attempt === 0) await new Promise((r) => setTimeout(r, 600));
     } finally {
