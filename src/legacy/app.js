@@ -1,3 +1,4 @@
+import { dtMark } from "./dtDebug.js";
 import { lazyRetry } from "./lazyRetry.js";
 import { dbModular, authModular, authModular as auth, logAnalyticsEvent } from "./firebaseConfig.js";
 import { GoogleAuthProvider, signOut, linkWithPopup, unlink, onAuthStateChanged } from "firebase/auth";
@@ -191,6 +192,7 @@ const PublicToolsShell = lazyRetry(() => import("../components/PublicTools/Publi
 // (rounded-2xl/shadow-sm/border-color, 2_5 Part B §B২.১) ও Tailwind
 // `animate-pulse` reuse করে, কোনো নতুন library/state/Firestore-call নেই।
 function DashboardSkeleton() {
+  dtMark("স্কেলেটন দেখানো শুরু");
   const pulseBox = (extraClass) => /*#__PURE__*/React.createElement("div", {
     className: "animate-pulse bg-[#E4E7E2] rounded-2xl " + extraClass
   });
@@ -1364,6 +1366,7 @@ function App() {
     setWeeklySummaryToast(summary);
   }, [monthEntries, monthCursor, selectedId, selectedMember, allFields, isGuestMode]);
   if (members === null || migrationState === undefined) return /*#__PURE__*/React.createElement(DashboardSkeleton, null);
+  dtMark("পরিবার-ডেটা তৈরি, আসল হোম আঁকা শুরু");
   if (migrationState !== "v2") return /*#__PURE__*/React.createElement("div", {
     className: "min-h-screen flex items-center justify-center p-6 text-center text-slate-700"
   }, "এই পরিবারের ডেটা-সংস্করণ এই অ্যাপ ভার্সনে সমর্থিত নয়। অনুগ্রহ করে অ্যাডমিনকে জানান।");
@@ -2143,6 +2146,7 @@ function mountApp() {
   // কোনো আলাদা "landing page" নেই (2_4 §২-এর মূল Core Decision অনুযায়ী:
   // "App খুললেই Main Page — কোনো Onboarding Gate/auth-check নেই")। তাই
   // এখানে branching সরিয়ে সবসময় সরাসরি App() render করা হচ্ছে।
+  dtMark("mountApp (React শুরু)");
   const container = document.getElementById("root");
   const root = ReactDOM.createRoot(container);
   // GoogleRelinkGate App()-এর বাইরে: মেইল-বদলের মাঝপথের রিকভারি-পর্দা App-এর কোনো early-return-এ ঢাকা পড়ে না।
@@ -2156,6 +2160,7 @@ function bootOnce() {
   mountApp();
 }
 const unsubscribeAuth = onAuthStateChanged(authModular, user => {
+  dtMark("Auth প্রথম সাড়া (user=" + (user ? "আছে" : "নেই") + ")");
   unsubscribeAuth();
   bootOnce();
 });
