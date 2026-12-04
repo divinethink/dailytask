@@ -4,7 +4,7 @@ import { dbModular, authModular, authModular as auth, logAnalyticsEvent } from "
 import { GoogleAuthProvider, signOut, linkWithPopup, unlink, onAuthStateChanged } from "firebase/auth";
 import { query, where, documentId, onSnapshot, doc, getDoc, setDoc, increment, collection, orderBy, limit } from "firebase/firestore";
 import { useFonts, THEME_PRESETS, useThemeColor, DISPLAY_MODES, useDisplayMode, DEFAULT_DEEN_FIELDS, DEFAULT_DUNIYA_FIELDS, DEEN_CATEGORY_GROUPS, fieldApplies, isExcused, isFieldExcusable, toBn, BN_MONTHS, BN_WEEKDAYS, DAILY_INSPIRATIONS, pad2, dateKey, formatBnDateTime, isFutureDate, daysInMonth, isLastDayOfMonth, getHijriDate, dailyScore, scoreColor, fieldPercent, calculateStreak, getWeekRanges } from "./appHelpers.js";
-import { isCreatorAuth, getFamilyCode, getFamilyId, ensureFamilyCodeMapping, familyDocRef, ensureFamilyMeta, ensureDataCollectionName, ensureLegacyCollectionMap, claimFirstAdminIfEligible, saveUserFamilyCode, syncFamilyCodeWithAccount, getCollectionName, appStorage, resolvePathContext, FAMILY_CODE_MIN_LENGTH, isGoogleLinked } from "./familyIdentity.js";
+import { isCreatorAuth, getFamilyCode, getFamilyId, ensureFamilyCodeMapping, familyDocRef, ensureFamilyMeta, ensureDataCollectionName, primeDataCollectionName, ensureLegacyCollectionMap, claimFirstAdminIfEligible, saveUserFamilyCode, syncFamilyCodeWithAccount, getCollectionName, appStorage, resolvePathContext, FAMILY_CODE_MIN_LENGTH, isGoogleLinked } from "./familyIdentity.js";
 // §ProfileDropdownGoogle wiring(১১ সেপ্টেম্বর ২০২৬): নতুন Google-only
 // Profile Dropdown("প্রোফাইল এডিট"/"পরিবার ত্যাগ করুন")-এর জন্য প্রয়োজনীয়
 // দুটো action — এই আগে থেকেই লেখা (additive, অব্যবহৃত) ফাংশন এই প্রথম কোনো
@@ -13,7 +13,9 @@ import {
   editOwnProfile, leaveFamily, loadActiveInviteToken, removeLegacyInviteToken,
   startGoogleAccountChange
 } from "./googleIdentity.js";
-import { meetingKey, loadWeekly, migrateMembersIfNeeded, loadCustomFields, loadFieldOverrides, loadTazkirahCustom, loadEntry, saveEntry, pushEntryHistory, fetchEntryHistory, updateBestScoreIfNeeded, saveCustomTasks, saveQuranPlan, loadEntryStrict } from "./memberData.js";
+import { meetingKey, loadWeekly, migrateMembersIfNeeded, loadCustomFields, loadFieldOverrides, loadTazkirahCustom, saveEntry, pushEntryHistory, fetchEntryHistory, updateBestScoreIfNeeded, saveCustomTasks, saveQuranPlan, loadEntryStrict } from "./memberData.js";
+import { readBootCache } from "./bootCache.js";
+import { readMarker, writeMarker } from "./bootCacheCore.js";
 import { importBackupFromFile } from "./importBackup.js";
 import { exportBackupToDevice } from "./exportBackup.js";
 import { createDriveBackupActions } from "./driveBackupActions.js";
@@ -337,6 +339,18 @@ function App() {
   const [tazkirahData, setTazkirahData] = useState(() => sanitizeTazkirah(null));
   const [viewDate, setViewDate] = useState(new Date());
   const [entry, setEntry] = useState({});
+  // সেভ-সুরক্ষা: "সদস্য|তারিখ"-এর এন্ট্রি সত্যিই পড়া হলে তবেই বদল/সেভ করা যায়।
+  const [loadedEntryKey, setLoadedEntryKey] = useState(null);
+  const [failedEntryKey, setFailedEntryKey] = useState(null);
+  const [entryRetry, setEntryRetry] = useState(0);
+  const entryKeyRef = useRef(null);
+  // ক্যাশ থেকে হোম দেখানো চলছে, সার্ভারের সদস্য-তথ্য এখনো আসেনি।
+  const [membersStale, setMembersStale] = useState(false);
+  const viewKey = dateKey(viewDate);
+  const currentEntryKey = selectedId ? selectedId + "|" + viewKey : null;
+  entryKeyRef.current = currentEntryKey;
+  const entryReady = isGuestMode || (currentEntryKey !== null && loadedEntryKey === currentEntryKey);
+  const entryFailed = !entryReady && currentEntryKey !== null && failedEntryKey === currentEntryKey;
   const [saving, setSaving] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
   const [monthCursor, setMonthCursor] = useState(() => {
@@ -523,6 +537,35 @@ function App() {
     if (isGuestMode) return;
     let migrationUnsub = null;
     let notifUnsub = null;
+    // ক্যাশ-আগে বুট: নিচের সার্ভার-পথ আগের মতোই চলে; এটা শুধু তার আগে ফোনের জমা তথ্য দেখায়।
+    // এখানে কোনো write বা admin-সিদ্ধান্ত নেই।
+    let shown = null;
+    let serverSettled = false;
+    let unmounted = false;
+    const storedMember = () => {
+      try { return JSON.parse(localStorage.getItem(`last-selected-member:${getFamilyCode()}`)); } catch { return null; }
+    };
+    const denyAccess = () => {
+      serverSettled = true;
+      // অনুমতি না থাকলে পরের বুটে ক্যাশের তথ্য আর দেখানো হবে না।
+      writeMarker(localStorage, getFamilyId(), null, []);
+      setAccessPending(true);
+      setMembers([]);
+      setSelectedId(null);
+    };
+    readBootCache().then(c => {
+      if (!c || unmounted || serverSettled) return;
+      if (c.familyId !== localStorage.getItem("family_id") || c.familyCode !== getFamilyCode()) return;
+      shown = c;
+      primeDataCollectionName(c.dataCollectionName);
+      const last = storedMember();
+      const pick = c.members.find(x => x.id === last) || c.members.find(x => x.googleUid === c.uid);
+      setMembersStale(true);
+      setMembers(c.members);
+      setSelectedId(pick.id);
+      setMigrationState("v2");
+      dtMark("ক্যাশ থেকে হোম");
+    });
     (async () => {
       // Google sign-in বা family code — যেটাই আগে পাওয়া যায়, সেই অনুযায়ী
       // একই family/profile/records auto-load হওয়া নিশ্চিত করতে, member
@@ -543,6 +586,11 @@ function App() {
       dtMark("boot২ ensureFamilyCodeMapping শুরু");
       await ensureFamilyCodeMapping();
       dtMark("boot২ ✓");
+      // ক্যাশে যে পরিবার দেখানো হয়েছে, সার্ভার তার বদলে অন্য পরিবার/কোড বললে নতুন করে লোড।
+      if (shown && (shown.familyId !== getFamilyId() || shown.familyCode !== getFamilyCode())) {
+        window.location.reload();
+        return;
+      }
       // §Performance Fix(২২ আগস্ট ২০২৬, Finding #2 ধাপ ১) — families/{id}
       // এখন এখানে একবারই fetch হয় (self-heal-পরবর্তী, সঠিক familyId দিয়ে);
       // আগের redundant non-awaited "Phase A prep" fire-and-forget কলটি
@@ -695,13 +743,16 @@ function App() {
       } catch (err) {
         if (err && err.accessDenied) {
           // অনুমোদিত না হলে (permission-denied) সরাসরি "অপেক্ষা" স্ক্রিন।
-          setAccessPending(true);
-          setMembers([]);
+          denyAccess();
           return;
         }
         m = [];
       }
+      serverSettled = true;
+      // পড়া ব্যর্থ হলে (চিহ্ন অক্ষত) ক্যাশের তালিকাই থাকবে; ভুল করে "সদস্য যোগ করুন" আসবে না।
+      if (!m.length && shown && readMarker(localStorage, shown.familyId)) m = shown.members;
       setMembers(m);
+      setMembersStale(false);
       // Fires once per app load (not per re-render) so the Analytics
       // dashboard can show how many distinct family spaces are actively
       // syncing data, without generating noise on every state change.
@@ -736,13 +787,9 @@ function App() {
       }
       const myUidForSelect = auth.currentUser ? auth.currentUser.uid : null;
       const myOwnMember = myUidForSelect ? m.find(x => x.googleUid === myUidForSelect) : null;
-      if (last && m.find(x => x.id === last)) {
-        setSelectedId(last);
-      } else if (myOwnMember) {
-        setSelectedId(myOwnMember.id);
-      } else if (m.length) {
-        setSelectedId(m[0].id);
-      }
+      const fallback = (last && m.find(x => x.id === last)) ? last : myOwnMember ? myOwnMember.id : m.length ? m[0].id : null;
+      // ক্যাশ-পর্দায় এর মধ্যে অন্য সদস্য বেছে নিলে সেটাই থাকবে।
+      setSelectedId(prev => shown && prev && m.find(x => x.id === prev) ? prev : fallback);
       // "credential-already-in-use" রিকভারি-রিলোডের পর (Incognito-তে আগে
       // থেকে Google-লিংকড অ্যাকাউন্টে সাইন-ইন করলে এই path-ই চলে) এই flag
       // সেট থাকে — সেই মুহূর্তে onLinked() কল করার সুযোগ ছিল না, তাই এখন
@@ -765,8 +812,12 @@ function App() {
         // No members yet, no Google link — first-time setup, prompt for name & gender right away
         setAddingMember(true);
       }
-    })();
+    })().catch(err => {
+      if (shown && err && err.code === "permission-denied") { denyAccess(); return; }
+      throw err;
+    });
     return () => {
+      unmounted = true;
       if (migrationUnsub) migrationUnsub();
       if (notifUnsub) notifUnsub();
     };
@@ -839,6 +890,8 @@ function App() {
     setFieldOverrides(nextOverrides);
   }
   async function handleSaveCustomTasks(next) {
+    // পুরনো (ক্যাশের) সদস্য-তথ্যের ওপর লিখলে অন্য ডিভাইসের বদল হারাতে পারে।
+    if (membersStale) throw new Error("members-not-ready");
     await saveCustomTasks(migrationState, selectedId, next);
     setMembers(prev => (prev || []).map(x => x.id === selectedId ? { ...x, customTasks: next } : x));
   }
@@ -847,6 +900,7 @@ function App() {
   async function handlePlanTask(mode, on) {
     try {
       if (isGuestMode || !auth.currentUser) return "guest";
+      if (membersStale) return "error";
       const me = (members || []).find(x => x.googleUid === auth.currentUser.uid);
       if (!me) return "error";
       const cur = sanitizeTasks(me.customTasks);
@@ -862,7 +916,7 @@ function App() {
   // কুরআন-প্ল্যান → নিজের (লগইন-করা সদস্যের) member-ডকের quranPlans। ফেরত: true = ক্লাউডে সেভ হয়েছে।
   async function handleSavePlan(mode, plan) {
     try {
-      if (isGuestMode || !auth.currentUser) return false;
+      if (isGuestMode || !auth.currentUser || membersStale) return false;
       const me = (members || []).find(x => x.googleUid === auth.currentUser.uid);
       if (!me) return false;
       await saveQuranPlan(migrationState, me.id, mode, plan);
@@ -881,7 +935,7 @@ function App() {
   // শুধু ওই একটা ফিল্ড বদলায়; এন্ট্রির বাকি অংশ ও হোমের অসেভ খসড়া অক্ষত। পড়া ব্যর্থ হলে কিছু লেখে না (overwrite-ঝুঁকি নেই)।
   async function handleTickPlanTaskToday(mode, on) {
     try {
-      if (isGuestMode || !auth.currentUser) return false;
+      if (isGuestMode || !auth.currentUser || membersStale) return false;
       const me = (members || []).find(x => x.googleUid === auth.currentUser.uid);
       if (!me) return false;
       const task = sanitizeTasks(me.customTasks).find(t => t.src === PLAN_SRC[mode] && !t.archived);
@@ -893,9 +947,13 @@ function App() {
       if (base) pushEntryHistory(migrationState, me.id, key, base); // best-effort, সেভ আটকায় না
       const toSave = { ...(base || {}), [field]: !!on, lastEditedAt: Date.now() };
       await saveEntry(migrationState, me.id, key, toSave, me.ownerUid ?? null);
-      if (selectedId === me.id && dateKey(viewDate) === key) {
-        originalEntryRef.current = toSave;
-        setEntry(prev => ({ ...prev, [field]: !!on }));
+      if (entryKeyRef.current === me.id + "|" + key) {
+        if (entryReady) {
+          originalEntryRef.current = toSave;
+          setEntry(prev => ({ ...prev, [field]: !!on }));
+        } else {
+          setEntryRetry(n => n + 1);
+        }
       }
       const pct = dailyScore(toSave, me, [...deenFieldsView, ...duniyaFieldsView, ...customFieldsView, ...taskFields(me.customTasks)]);
       if (pct !== null) updateBestScoreIfNeeded(migrationState, me.id, Math.round(pct * 100));
@@ -959,29 +1017,54 @@ function App() {
     if (!selectedId) return;
     appStorage.set(`last-selected-member:${getFamilyCode()}`, JSON.stringify(selectedId), false).catch(() => {});
   }, [selectedId]);
+  function applyLoadedEntry(data, memberId, dayKey) {
+    setEntry(data || {});
+    originalEntryRef.current = data || null;
+    entryDirtyRef.current = false;
+    setLoadedEntryKey(memberId + "|" + dayKey);
+    // §খসড়া (owner-approved): আগের সেশনে সেভ-না-করা পরিবর্তন থাকলে ফিরিয়ে আনার প্রস্তাব। সেভড ডেটা কখনো নিজে থেকে বদলায় না।
+    try {
+      const dk = draftStorageKey(memberId, dayKey);
+      const raw = localStorage.getItem(dk);
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      const fresh = d && d.entry && typeof d.ts === "number" && Date.now() - d.ts < 3 * 86400000;
+      const differs = fresh && JSON.stringify(d.entry) !== JSON.stringify(data || {});
+      if (differs && window.confirm("এই দিনের সেভ-না-করা খসড়া পাওয়া গেছে। ফিরিয়ে আনবেন?")) {
+        setEntry(d.entry);
+        entryDirtyRef.current = true;
+      } else {
+        localStorage.removeItem(dk);
+      }
+    } catch (e) {}
+  }
   useEffect(() => {
     if (!selectedId || migrationState === undefined) return;
-    loadEntry(migrationState, selectedId, dateKey(viewDate)).then(data => {
-      setEntry(data || {});
-      originalEntryRef.current = data || null;
-      entryDirtyRef.current = false;
-      // §খসড়া (owner-approved): আগের সেশনে সেভ-না-করা পরিবর্তন থাকলে ফিরিয়ে আনার প্রস্তাব। সেভড ডেটা কখনো নিজে থেকে বদলায় না।
-      try {
-        const dk = draftStorageKey(selectedId, dateKey(viewDate));
-        const raw = localStorage.getItem(dk);
-        if (!raw) return;
-        const d = JSON.parse(raw);
-        const fresh = d && d.entry && typeof d.ts === "number" && Date.now() - d.ts < 3 * 86400000;
-        const differs = fresh && JSON.stringify(d.entry) !== JSON.stringify(data || {});
-        if (differs && window.confirm("এই দিনের সেভ-না-করা খসড়া পাওয়া গেছে। ফিরিয়ে আনবেন?")) {
-          setEntry(d.entry);
-          entryDirtyRef.current = true;
-        } else {
-          localStorage.removeItem(dk);
-        }
-      } catch (e) {}
-    });
-  }, [selectedId, viewDate, migrationState]);
+    // দিন/সদস্য বদলালে আগেরটার টিক সাথে সাথে সরানো; দেরিতে আসা পুরনো উত্তর বাতিল।
+    let cancelled = false;
+    setLoadedEntryKey(null);
+    setFailedEntryKey(null);
+    setEntry({});
+    originalEntryRef.current = null;
+    entryDirtyRef.current = false;
+    loadEntryStrict(migrationState, selectedId, viewKey).then(
+      data => { if (!cancelled) applyLoadedEntry(data, selectedId, viewKey); },
+      () => { if (!cancelled) setFailedEntryKey(selectedId + "|" + viewKey); }
+    );
+    return () => { cancelled = true; };
+  }, [selectedId, viewKey, migrationState, entryRetry]);
+  // নেট ফিরলে ব্যর্থ পড়া নিজে থেকে আবার চেষ্টা।
+  useEffect(() => {
+    if (!entryFailed) return;
+    const retry = () => setEntryRetry(n => n + 1);
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [entryFailed]);
+  // অফলাইনে যে দিন আগে কখনো খোলা হয়নি, তা যাচাই করা যায় না; জেনে-বুঝে চাইলে লেখা যাবে।
+  function writeEntryAnyway() {
+    if (!window.confirm("এই দিনের আগের ডেটা যাচাই করা যাচ্ছে না। আগে কিছু সেভ করা থাকলে নতুন সেভে তা মুছে যাবে। তবুও লিখবেন?")) return;
+    applyLoadedEntry(null, selectedId, viewKey);
+  }
 
   // Live-synced month entries: a single collection-scoped range query on
   // documentId() (entry:<memberId>:<YYYY-MM>-*) replaces what used to be
@@ -1203,7 +1286,7 @@ function App() {
   }
   function updateField(key, value) {
     if (isGuestMode) { setShowGuestSignIn(true); return; }
-    if (isFutureDate(viewDate) || isLockedForThisDevice) return;
+    if (!entryReady || isFutureDate(viewDate) || isLockedForThisDevice) return;
     entryDirtyRef.current = true;
     setEntry(prev => ({
       ...prev,
@@ -1212,7 +1295,7 @@ function App() {
   }
   function updateExcuse(key, value) {
     if (isGuestMode) { setShowGuestSignIn(true); return; }
-    if (isFutureDate(viewDate) || isLockedForThisDevice) return;
+    if (!entryReady || isFutureDate(viewDate) || isLockedForThisDevice) return;
     entryDirtyRef.current = true;
     setEntry(prev => ({
       ...prev,
@@ -1253,7 +1336,7 @@ function App() {
     window.location.href = window.location.origin;
   }
   async function handleSave() {
-    if (!selectedId || isFutureDate(viewDate)) return;
+    if (!selectedId || !entryReady || isFutureDate(viewDate)) return;
     if (isLockedForThisDevice) {
       alert("এই সদস্যের দায়িত্ব অন্য ডিভাইসে আছে — এখান থেকে এডিট করা যাবে না।");
       return;
@@ -1270,10 +1353,13 @@ function App() {
       };
       const prevSaved = originalEntryRef.current;
       await saveEntry(migrationState, selectedId, key, toSave, selectedMember?.ownerUid ?? null);
-      originalEntryRef.current = toSave;
       syncPlansFromTicks(prevSaved, toSave, key);
-      setEntry(toSave);
-      entryDirtyRef.current = false;
+      // সেভ চলার মধ্যে দিন/সদস্য বদলে গেলে নতুন পর্দায় পুরনো দিনের ডেটা বসবে না।
+      if (entryKeyRef.current === currentEntryKey) {
+        originalEntryRef.current = toSave;
+        setEntry(toSave);
+        entryDirtyRef.current = false;
+      }
       try { localStorage.removeItem(draftStorageKey(selectedId, key)); } catch (e) {}
       localStorage.setItem("last_active_date", dateKey(new Date()));
       // §Motivational Layer — Phase 1.5: শুধু "আজ"-এর save-এই ট্রিগার হয় (পুরনো
@@ -1307,6 +1393,7 @@ function App() {
   }
   function restoreHistoryVersion(versionValue) {
     try {
+      if (!entryReady) return;
       const restored = JSON.parse(versionValue);
       setEntry(restored);
       setShowHistoryModal(false);
@@ -1856,7 +1943,7 @@ function App() {
     }
     if (activeTab === TAB_TOOLS) {
       // প্ল্যানার ক্লাউড-সিংক: শুধু নিজের সদস্য-ডক পাওয়া গেলে (গেস্ট বা সদস্য-ডক লোডের আগে নয়)
-      const ownMemberForPlans = (!isGuestMode && auth.currentUser) ? (members || []).find(x => x.googleUid === auth.currentUser.uid) : null;
+      const ownMemberForPlans = (!isGuestMode && !membersStale && auth.currentUser) ? (members || []).find(x => x.googleUid === auth.currentUser.uid) : null;
       const ownPlansForPlanner = ownMemberForPlans ? (ownMemberForPlans.quranPlans || {}) : null;
       return /*#__PURE__*/React.createElement(React.Fragment, null,
         React.createElement(React.Suspense, { fallback: React.createElement(PublicToolsPlaceholder, { title: "আমল" }) },
@@ -2000,6 +2087,10 @@ function App() {
     handleDateTouchEnd: handleDateTouchEnd,
     handleDateTouchStart: handleDateTouchStart,
     handleSave: handleSave,
+    entryReady: entryReady,
+    entryFailed: entryFailed,
+    onRetryEntry: () => setEntryRetry(n => n + 1),
+    onWriteAnyway: writeEntryAnyway,
     isLockedForThisDevice: isLockedForThisDevice,
     monthlyReminderBanner: monthlyReminderBanner,
     openHistoryModal: openHistoryModal,

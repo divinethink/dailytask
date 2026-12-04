@@ -521,6 +521,10 @@ async function ensureFamilyMeta(preloaded) {
 }
 
 let cachedDataCollectionName = null;
+// ক্যাশ-আগে বুট: ফোনে জমা থাকা family-ডকের আসল নাম আগে বসানো; পরে ensureDataCollectionName() যাচাই করে।
+function primeDataCollectionName(name) {
+  cachedDataCollectionName = name;
+}
 // §Performance Fix(২২ আগস্ট ২০২৬, Finding #2 ধাপ ১) — ensureFamilyMeta()-এর
 // মতোই optional `preloaded`({exists, data}) parameter; না দিলে আগের মতোই
 // নিজের `.get()` করে (backward-compatible)। রিটার্ন: হালনাগাদ state।
@@ -785,6 +789,7 @@ export {
   familyDocRef,
   ensureFamilyMeta,
   ensureDataCollectionName,
+  primeDataCollectionName,
   ensureLegacyCollectionMap,
   claimFirstAdminIfEligible,
   loadUserFamilyCode,

@@ -520,6 +520,10 @@ export function DailyEntrySection({
   handleDateTouchEnd,
   handleDateTouchStart,
   handleSave,
+  entryReady,
+  entryFailed,
+  onRetryEntry,
+  onWriteAnyway,
   isLockedForThisDevice,
   monthlyReminderBanner,
   openHistoryModal,
@@ -714,7 +718,20 @@ export function DailyEntrySection({
     size: 16
   })))), /*#__PURE__*/React.createElement("div", {
     className: "px-5 mt-4 space-y-3"
-  }, ...homeEntryCards(designSrc, {
+  }, !entryReady && /*#__PURE__*/React.createElement("div", {
+    role: "status",
+    className: "text-xs text-center text-amber-800 bg-amber-50 border border-amber-200 rounded-xl py-2 px-3 space-y-2"
+  }, /*#__PURE__*/React.createElement("p", null, entryFailed ? "এই দিনের ডেটা আনা যায়নি, তাই আপাতত সেভ বন্ধ।" : "এই দিনের ডেটা আনা হচ্ছে…"), entryFailed && /*#__PURE__*/React.createElement("div", {
+    className: "flex justify-center gap-2"
+  }, /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: onRetryEntry,
+    className: "min-h-[44px] px-4 rounded-xl font-bold bg-white border border-amber-300"
+  }, "আবার চেষ্টা"), /*#__PURE__*/React.createElement("button", {
+    type: "button",
+    onClick: onWriteAnyway,
+    className: "min-h-[44px] px-4 rounded-xl font-bold bg-white border border-amber-300"
+  }, "তবুও লিখব"))), ...homeEntryCards(designSrc, {
     tazkirah: () => (() => {
     const insp = getDailyInspiration(viewDate);
     const tagLabel = insp.type === "ayat" ? "আয়াত" : insp.type === "hadith" ? "হাদীস" : "উক্তি";
@@ -745,7 +762,7 @@ export function DailyEntrySection({
       yesterdayMissing: !!yesterdayMissing && !recoveryMessage,
       todayKey: dateKey(new Date()),
       onGoYesterday: goYesterday,
-      canCopy: !isLockedForThisDevice && dateKey(viewDate) === dateKey(new Date()) && copyKeys.length > 0,
+      canCopy: entryReady && !isLockedForThisDevice && dateKey(viewDate) === dateKey(new Date()) && copyKeys.length > 0,
       onCopyYesterday: copyYesterday,
       toBn: toBn,
       isToday: dateKey(viewDate) === dateKey(new Date())
@@ -792,7 +809,7 @@ export function DailyEntrySection({
         onToggleExcuse: updateExcuse,
         onInfoClick: c.showInfo ? () => setShowExcuseInfoModal(true) : undefined,
         member: selectedMember,
-        disabled: isFutureDate(viewDate) || isLockedForThisDevice,
+        disabled: !entryReady || isFutureDate(viewDate) || isLockedForThisDevice,
         fieldApplies: fieldApplies,
         isExcused: isExcused,
         isFieldExcusable: isFieldExcusable,
@@ -820,7 +837,7 @@ export function DailyEntrySection({
     }, /*#__PURE__*/React.createElement(CustomTasksBody, {
       tasks: selectedMember && selectedMember.customTasks,
       entry: entry,
-      toggleDisabled: isFutureDate(viewDate) || isLockedForThisDevice,
+      toggleDisabled: !entryReady || isFutureDate(viewDate) || isLockedForThisDevice,
       manageDisabled: isLockedForThisDevice,
       onToggle: updateField,
       onSaveTasks: onSaveTasks
@@ -839,7 +856,7 @@ export function DailyEntrySection({
       onChange: e => updateField("note", e.target.value),
       rows: 2,
       placeholder: "আজকের অনুভূতি, অর্জন বা শেখা বিষয় লিখুন...",
-      disabled: isFutureDate(viewDate) || isLockedForThisDevice,
+      disabled: !entryReady || isFutureDate(viewDate) || isLockedForThisDevice,
       className: "w-full rounded-xl border border-slate-200 p-2.5 text-sm outline-none focus:border-emerald-700 transition-all resize-none bg-slate-50/50 focus:bg-white disabled:opacity-40"
     })))
   }), entry.lastEditedAt && !isFutureDate(viewDate) && /*#__PURE__*/React.createElement("div", {
@@ -858,7 +875,7 @@ export function DailyEntrySection({
     className: "text-xs text-center text-slate-600 bg-slate-100 border border-slate-200 rounded-xl py-2 px-3"
   }, "এই সদস্যের দায়িত্ব অন্য ডিভাইসে আছে — এখান থেকে শুধু দেখা যাবে, এডিট করা যাবে না।"), /*#__PURE__*/React.createElement("button", {
     onClick: handleSave,
-    disabled: isFutureDate(viewDate) || isLockedForThisDevice,
+    disabled: !entryReady || isFutureDate(viewDate) || isLockedForThisDevice,
     className: "w-full h-12 rounded-2xl font-bold text-white shadow-md flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-40 disabled:active:scale-100",
     style: {
       background: savedTick ? "#4C8C74" : "var(--theme-primary)"

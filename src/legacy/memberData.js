@@ -1,4 +1,5 @@
 // memberData.js — Member/Entry/Weekly Firestore data-layer (CRUD, stampLastActive, entry history).
+import { writeMarker } from "./bootCacheCore.js";
 import { dbModular as db, authModular as auth } from "./firebaseConfig.js";
 import { collection, doc, getDoc, getDocs, addDoc, setDoc, deleteDoc, writeBatch, Timestamp, query, orderBy, limit, deleteField, updateDoc } from "firebase/firestore";
 import { monthPrefix } from "./appHelpers.js";
@@ -44,6 +45,10 @@ async function loadMembersV2(migrationState) {
   try {
     const ctx = resolvePathContext(migrationState, getFamilyCode(), getFamilyId());
     const snap = await getDocs(ctx.membersRef);
+    // ক্যাশ-আগে বুটের জন্য: শুধু সার্ভার-নিশ্চিত তালিকা মনে রাখা (খালি হলে চিহ্ন মুছে যায়)।
+    if (!snap.metadata.fromCache) {
+      writeMarker(localStorage, getFamilyId(), auth.currentUser ? auth.currentUser.uid : null, snap.docs.map(d => d.id));
+    }
     return snap.docs.map(d => ({
       id: d.id,
       ...d.data()
@@ -53,6 +58,7 @@ async function loadMembersV2(migrationState) {
     // হবে যাতে caller "সদস্য নেই" আর "access নেই" গুলিয়ে না ফেলে।
     // অন্য সব error (network ইত্যাদি) আগের মতোই [] fallback।
     if (err && err.code === "permission-denied") {
+      writeMarker(localStorage, getFamilyId(), null, []);
       const tagged = new Error("access-denied");
       tagged.accessDenied = true;
       throw tagged;
