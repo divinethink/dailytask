@@ -1,12 +1,31 @@
 // publicToolsPrayerApi.js — "সময়সূচি" ট্যাব, Aladhan API wrapper+cache
-// (3_2_Public_Tools_Architecture_Plan.md §৪.১)। data/ layer(Dev Rule ২):
-// external API call এই ফাইলেই সীমাবদ্ধ, component কখনো সরাসরি fetch() করে না।
+// data/ layer(Dev Rule ২): external API call এই ফাইলেই সীমাবদ্ধ, component কখনো সরাসরি fetch() করে না।
+//
+// নির্ভরযোগ্যতা (১০ ডিসেম্বর ২০২৬): আগে এক দিনের একটাই cache-স্লট ছিল ও একবার fetch ব্যর্থ হলেই
+// ইংরেজি "Failed to fetch" দেখাত। এখন:
+//  ১) প্রতি request-এ ১০ সেকেন্ড timeout + সর্বোচ্চ ২ বার আবার চেষ্টা (নেট নেই জানা থাকলে সাথে সাথে cache)।
+//  ২) দৈনিক fetch সফল হলে পুরো মাসের সময়সূচি পেছনে একবার নামিয়ে রাখা হয় (শেষ ৩ মাস cache)।
+//     তাই নেট না থাকলেও পুরো মাস ঠিক সময় দেখায়।
+//  ৩) cache-এর ক্রম: ঠিক একই জায়গার আজকের cache → মাসিক cache → কাছাকাছি (≈১৬ কিমি) জায়গার cache (আনুমানিক)।
+//  ৪) সবই ব্যর্থ হলে বাংলা বার্তা।
 
 const ALADHAN_BASE = "https://api.aladhan.com/v1";
 const DAILY_CACHE_KEY = "dt_pt_prayer_cache";
 const MONTHLY_CACHE_KEY = "dt_pt_prayer_cache_monthly";
-// method=1 = University of Islamic Sciences, Karachi(Bangladesh default, §৪.১)
+// method=1 = University of Islamic Sciences, Karachi(Bangladesh default)
 const METHOD = 1;
+const TIMEOUT_MS = 10000;
+const RETRY_DELAYS = [800, 2000];
+const NEARBY_DEG = 0.15; // ≈১৬ কিমি; এর ভেতরে সময়ের ফারাক এক মিনিটের কম
+const MONTH_SLOTS = 3;
+
+const OFFLINE_MESSAGE = "ইন্টারনেট সংযোগে সমস্যা হচ্ছে — সময়সূচি আনা যায়নি। সংযোগ দেখে আবার চেষ্টা করুন।";
+
+function friendlyError() {
+  const e = new Error(OFFLINE_MESSAGE);
+  e.code = "prayer-offline";
+  return e;
+}
 
 function dateKeyFor(date) {
   const y = date.getFullYear();
@@ -36,61 +55,187 @@ function cleanTimeStr(raw) {
   return raw.split(" ")[0];
 }
 
-// দৈনিক নামাজের সময়সূচি — cache-key date+lat/lon(২ দশমিক)+madhab-নির্ভর, যাতে
-// location/madhab বদলালে পুরনো cache ভুলভাবে ব্যবহার না হয়।
-async function fetchDailyPrayerTimes({ lat, lon, madhab, date }) {
-  const dKey = dateKeyFor(date);
-  const cacheId = `${dKey}_${lat.toFixed(2)}_${lon.toFixed(2)}_${madhab}`;
+function cleanTimings(t) {
+  const out = {};
+  Object.keys(t || {}).forEach((k) => {
+    out[k] = cleanTimeStr(t[k]);
+  });
+  return out;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function isOffline() {
+  try {
+    return typeof navigator !== "undefined" && navigator.onLine === false;
+  } catch {
+    return false;
+  }
+}
+
+// timeout + retry সহ JSON আনা। 4xx (429 বাদে) হলে আবার চেষ্টা নয়।
+async function fetchJson(url, retryDelays) {
+  const delays = Array.isArray(retryDelays) ? retryDelays : RETRY_DELAYS;
+  let lastErr = null;
+  for (let i = 0; i <= delays.length; i++) {
+    if (isOffline()) throw lastErr || new Error("offline");
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
+    try {
+      const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+      if (res.ok) return await res.json();
+      const err = new Error("http " + res.status);
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+        err.fatal = true;
+        throw err;
+      }
+      lastErr = err;
+    } catch (e) {
+      if (e && e.fatal) throw e;
+      lastErr = e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+    if (i < delays.length) await sleep(delays[i]);
+  }
+  throw lastErr || new Error("fetch failed");
+}
+
+const r2 = (n) => n.toFixed(2);
+const near = (a, b) => Math.abs(a - b) <= NEARBY_DEG;
+
+// ---------------- মাসিক cache (শেষ ৩ মাস) ----------------
+function readMonthSlots() {
+  const raw = readCache(MONTHLY_CACHE_KEY);
+  if (!raw) return [];
+  if (Array.isArray(raw.slots)) return raw.slots.filter((s) => s && s.id && Array.isArray(s.days));
+  if (raw.id && Array.isArray(raw.days)) return [raw]; // পুরনো এক-স্লট রূপ
+  return [];
+}
+
+function writeMonthSlot(slot) {
+  const rest = readMonthSlots().filter((s) => s.id !== slot.id);
+  const slots = [slot, ...rest].sort((a, b) => (b.fetchedAt || 0) - (a.fetchedAt || 0)).slice(0, MONTH_SLOTS);
+  writeCache(MONTHLY_CACHE_KEY, { v: 2, slots });
+}
+
+function monthId(year, month, lat, lon, madhab) {
+  return `${year}-${month}_${r2(lat)}_${r2(lon)}_${madhab}`;
+}
+
+function trimDays(data) {
+  return data.map((d) => ({
+    date: { gregorian: { day: d && d.date && d.date.gregorian ? d.date.gregorian.day : undefined } },
+    timings: cleanTimings(d && d.timings),
+  }));
+}
+
+// মাসের স্লট থেকে নির্দিষ্ট দিনের সময়; মিল না পেলে null
+function dayFromSlot(slot, date) {
+  const entry = slot.days[date.getDate() - 1];
+  if (!entry || !entry.timings) return null;
+  const g = entry.date && entry.date.gregorian ? Number(entry.date.gregorian.day) : date.getDate();
+  if (g !== date.getDate()) return null;
+  return cleanTimings(entry.timings);
+}
+
+function findMonthTimings(date, lat, lon, madhab) {
+  const y = date.getFullYear();
+  const m = date.getMonth() + 1;
+  const exactId = monthId(y, m, lat, lon, madhab);
+  const slots = readMonthSlots();
+  const exact = slots.find((s) => s.id === exactId);
+  if (exact) {
+    const t = dayFromSlot(exact, date);
+    if (t) return { timings: t, fetchedAt: exact.fetchedAt, nearby: false };
+  }
+  const nb = slots.find((s) => s.year === y && s.month === m && s.madhab === madhab && typeof s.lat === "number" && near(s.lat, lat) && near(s.lon, lon));
+  if (nb) {
+    const t = dayFromSlot(nb, date);
+    if (t) return { timings: t, fetchedAt: nb.fetchedAt, nearby: true };
+  }
+  return null;
+}
+
+// ---------------- দৈনিক ----------------
+function peekCachedDailyTimings({ lat, lon, madhab, date }) {
+  const id = `${dateKeyFor(date)}_${r2(lat)}_${r2(lon)}_${madhab}`;
   const cache = readCache(DAILY_CACHE_KEY);
-  const cached = cache && cache.id === cacheId ? cache : null;
+  if (cache && cache.id === id && cache.timings) return cache;
+  const m = findMonthTimings(date, lat, lon, madhab);
+  if (m && !m.nearby) return { id, timings: m.timings, fetchedAt: m.fetchedAt };
+  return null;
+}
+
+// মাসিক সময়সূচি — মাসিক সূচি-পাতা ও দৈনিক cache-এর পেছনের ভরসা, দুটোই এই ফাংশন ব্যবহার করে।
+async function fetchMonthlyPrayerTimes({ lat, lon, madhab, year, month, retryDelays }) {
+  const cacheId = monthId(year, month, lat, lon, madhab);
+  const slots = readMonthSlots();
+  const url = `${ALADHAN_BASE}/calendar/${year}/${month}?latitude=${lat}&longitude=${lon}&method=${METHOD}&school=${madhab}`;
+  try {
+    const json = await fetchJson(url, retryDelays);
+    if (!json || !Array.isArray(json.data) || json.data.length === 0) throw new Error("malformed monthly response");
+    const slot = { id: cacheId, year, month, lat, lon, madhab, days: trimDays(json.data), fetchedAt: Date.now() };
+    writeMonthSlot(slot);
+    return { id: cacheId, days: slot.days, fetchedAt: slot.fetchedAt, approximate: false };
+  } catch (err) {
+    const exact = slots.find((s) => s.id === cacheId);
+    if (exact) return { id: exact.id, days: exact.days, fetchedAt: exact.fetchedAt, approximate: true };
+    const nb = slots.find((s) => s.year === year && s.month === month && s.madhab === madhab && typeof s.lat === "number" && near(s.lat, lat) && near(s.lon, lon));
+    if (nb) return { id: nb.id, days: nb.days, fetchedAt: nb.fetchedAt, approximate: true };
+    throw friendlyError();
+  }
+}
+
+// চলতি মাস (ও মাসের শেষ দিকে পরের মাস) পেছনে নামিয়ে রাখে — ব্যর্থ হলে চুপচাপ।
+const warming = new Map();
+function warmMonthCache({ lat, lon, madhab, date, retryDelays }) {
+  const targets = [[date.getFullYear(), date.getMonth() + 1]];
+  if (date.getDate() >= 26) {
+    const n = new Date(date.getFullYear(), date.getMonth() + 1, 1);
+    targets.push([n.getFullYear(), n.getMonth() + 1]);
+  }
+  const jobs = targets.map(([year, month]) => {
+    const id = monthId(year, month, lat, lon, madhab);
+    if (readMonthSlots().some((s) => s.id === id)) return Promise.resolve();
+    if (warming.has(id)) return warming.get(id);
+    const p = fetchMonthlyPrayerTimes({ lat, lon, madhab, year, month, retryDelays })
+      .catch(() => {})
+      .finally(() => warming.delete(id));
+    warming.set(id, p);
+    return p;
+  });
+  return Promise.all(jobs).then(() => {});
+}
+
+// দৈনিক নামাজের সময়সূচি — cache-key date+lat/lon(২ দশমিক)+madhab-নির্ভর।
+async function fetchDailyPrayerTimes({ lat, lon, madhab, date, retryDelays }) {
+  const dKey = dateKeyFor(date);
+  const cacheId = `${dKey}_${r2(lat)}_${r2(lon)}_${madhab}`;
+  const cache = readCache(DAILY_CACHE_KEY);
+  const cached = cache && cache.id === cacheId && cache.timings ? cache : null;
 
   const timestamp = Math.floor(date.getTime() / 1000);
   const url = `${ALADHAN_BASE}/timings/${timestamp}?latitude=${lat}&longitude=${lon}&method=${METHOD}&school=${madhab}`;
   try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("prayer-time fetch failed");
-    const json = await res.json();
+    const json = await fetchJson(url, retryDelays);
     if (!json || !json.data || !json.data.timings) throw new Error("malformed prayer-time response");
-    const timings = {};
-    Object.keys(json.data.timings).forEach((k) => {
-      timings[k] = cleanTimeStr(json.data.timings[k]);
-    });
-    const result = { id: cacheId, timings, fetchedAt: Date.now() };
+    const result = { id: cacheId, dateKey: dKey, lat, lon, madhab, timings: cleanTimings(json.data.timings), fetchedAt: Date.now() };
     writeCache(DAILY_CACHE_KEY, result);
+    warmMonthCache({ lat, lon, madhab, date, retryDelays });
     return { ...result, approximate: false };
   } catch (err) {
-    if (cached) return { ...cached, approximate: true };
-    throw err;
+    // ১) একই জায়গার আজকের cache  ২) একই জায়গার মাসিক cache — দুটোই সঠিক সময়, তাই "আনুমানিক" নয়
+    if (cached) return { ...cached, approximate: false };
+    const m = findMonthTimings(date, lat, lon, madhab);
+    if (m && !m.nearby) return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: false };
+    // ৩) কাছাকাছি জায়গার cache — আনুমানিক
+    if (m && m.nearby) return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: true };
+    if (cache && cache.dateKey === dKey && cache.madhab === madhab && typeof cache.lat === "number" && near(cache.lat, lat) && near(cache.lon, lon) && cache.timings) {
+      return { ...cache, approximate: true };
+    }
+    throw friendlyError();
   }
 }
 
-// মাসিক সময়সূচি — item ১০ (Phase B, মাসিক নামাজ-সময়সূচি টেবিল)-এর জন্য wrapper,
-// এই মুহূর্তে কোনো UI এটা কল করে না (future-use, একই data-layer-এ রাখা হলো যাতে
-// Phase B-তে আলাদা fetch-লজিক নতুন করে লিখতে না হয়)।
-async function fetchMonthlyPrayerTimes({ lat, lon, madhab, year, month }) {
-  const cacheId = `${year}-${month}_${lat.toFixed(2)}_${lon.toFixed(2)}_${madhab}`;
-  const cache = readCache(MONTHLY_CACHE_KEY);
-  const cached = cache && cache.id === cacheId ? cache : null;
-  const url = `${ALADHAN_BASE}/calendar/${year}/${month}?latitude=${lat}&longitude=${lon}&method=${METHOD}&school=${madhab}`;
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error("monthly prayer-time fetch failed");
-    const json = await res.json();
-    if (!json || !Array.isArray(json.data)) throw new Error("malformed monthly response");
-    const result = { id: cacheId, days: json.data, fetchedAt: Date.now() };
-    writeCache(MONTHLY_CACHE_KEY, result);
-    return { ...result, approximate: false };
-  } catch (err) {
-    if (cached) return { ...cached, approximate: true };
-    throw err;
-  }
-}
-
-// §তাৎক্ষণিক cache-পাঠ (network ছাড়া) — ট্যাব খুললেই সর্বশেষ সিংক-করা সময় দেখাতে।
-function peekCachedDailyTimings({ lat, lon, madhab, date }) {
-  const cache = readCache(DAILY_CACHE_KEY);
-  const id = `${dateKeyFor(date)}_${lat.toFixed(2)}_${lon.toFixed(2)}_${madhab}`;
-  return cache && cache.id === id && cache.timings ? cache : null;
-}
-
-export { fetchDailyPrayerTimes, fetchMonthlyPrayerTimes, peekCachedDailyTimings };
+export { fetchDailyPrayerTimes, fetchMonthlyPrayerTimes, peekCachedDailyTimings, warmMonthCache, OFFLINE_MESSAGE };

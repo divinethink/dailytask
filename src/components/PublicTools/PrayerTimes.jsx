@@ -13,15 +13,16 @@ import {
   saveMadhab,
   detectGpsLocation,
   getGeoPermissionState,
-  MANUAL_LOCATIONS,
 } from "../../legacy/publicToolsSettings.js";
 import { fetchDailyPrayerTimes, peekCachedDailyTimings } from "../../legacy/publicToolsPrayerApi.js";
-import { searchBangladeshLocation, reverseGeocodeBangladesh, nearestDistrictName } from "../../legacy/publicToolsGeocode.js";
+import { reverseGeocodeBangladesh, nearestDistrictName } from "../../legacy/publicToolsGeocode.js";
 import { ChevronDown, ChevronLeft, Loader2, RefreshIcon, X } from "../icons.jsx";
 import { Qibla } from "./Qibla.jsx";
 import { WaqtAmalCard } from "../WaqtAmalCard.jsx";
 import { MonthlyPrayerSchedule } from "./MonthlyPrayerSchedule.jsx";
 import { JamaatCard } from "./JamaatCard.jsx";
+import { LocationPicker } from "./LocationPicker.jsx";
+import { useBackLayer } from "../../legacy/backNav.js";
 import { visibleIds } from "../../legacy/tabLayout.js";
 import { GPS_MESSAGES, usePopupMessages } from "../../legacy/popupMessages.js";
 
@@ -300,26 +301,12 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsPopup, setGpsPopup] = useState(null);
   const [gpsIssue, setGpsIssue] = useState(() => readGpsIssue());
-  const [searchQuery, setSearchQuery] = useState("");
-  const [searchResults, setSearchResults] = useState([]);
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [searchError, setSearchError] = useState(null);
-  // §জেলা/উপজেলা ফিল্টার (নতুন, ১৮ সেপ্টেম্বর ২০২৬, owner-instruction) — bangladeshGeoData.js
-  // lazy-load হয় (শুধু panel খোলার পরে, ৪১KB dataset PrayerTimes-এর মূল chunk-কে ভারী না করতে)।
-  const [geoData, setGeoData] = useState(null);
-  const [geoLoading, setGeoLoading] = useState(false);
-  const [filterDistrictId, setFilterDistrictId] = useState("");
-  const [filterUpazilaId, setFilterUpazilaId] = useState("");
-  const [filterBusy, setFilterBusy] = useState(false);
-  // §জেলা-সার্চ (owner-instruction, ১৯ সেপ্টেম্বর ২০২৬): native <select>-এ সার্চ
-  // করা যায় না, তাই জেলা তালিকার উপরে আলাদা সার্চ-বক্স সহ custom dropdown।
-  const [districtPickerOpen, setDistrictPickerOpen] = useState(false);
-  const [districtSearchQuery, setDistrictSearchQuery] = useState("");
+  const [retryTick, setRetryTick] = useState(0);
+  const shownKeyRef = useRef("");
   const reqIdRef = useRef(0);
   // §ওয়াক্ত ✓(শুধু এই ডিভাইসে, দিন বদলালে নিজে রিসেট; হোম-ডেটা/Firestore-এ কিছু লেখে না)
   const [done, setDone] = useState(() => readDone(new Date()));
   const [sub, setSub] = useState(null);
-  const searchReqIdRef = useRef(0);
 
   // প্রতি সেকেন্ডে countdown আপডেট (existing timer-pattern reuse, 3_2 §৪.২ item ৩)
   useEffect(() => {
@@ -327,82 +314,65 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
     return () => clearInterval(id);
   }, []);
 
-  // Location/মাযহাব বদলালেই দৈনিক সময়সূচি নতুন করে fetch(cache-fallback data-layer-এই হয়)
+  // Location/মাযহাব বদলালেই দৈনিক সময়সূচি নতুন করে fetch(cache-fallback data-layer-এই হয়)।
+  // একই জায়গা ও মাযহাবে নতুন দিন/রিফ্রেশে আগের সময় মুছে ফাঁকা করা হয় না — ব্যর্থ হলে সেটাই "আনুমানিক" হিসেবে থাকে।
   useEffect(() => {
     if (!location) return;
     const myReqId = ++reqIdRef.current;
+    const key = `${location.lat.toFixed(2)}_${location.lon.toFixed(2)}_${madhab}`;
     setLoading(true);
     setError(null);
     const cachedNow = peekCachedDailyTimings({ lat: location.lat, lon: location.lon, madhab, date: new Date() });
-    setTimings(cachedNow ? cachedNow.timings : null);
-    setSyncedAt(cachedNow ? cachedNow.fetchedAt : null);
+    if (cachedNow) {
+      setTimings(cachedNow.timings);
+      setSyncedAt(cachedNow.fetchedAt);
+      shownKeyRef.current = key;
+    } else if (shownKeyRef.current !== key) {
+      setTimings(null);
+      setSyncedAt(null);
+    }
     fetchDailyPrayerTimes({ lat: location.lat, lon: location.lon, madhab, date: new Date() })
       .then((res) => {
         if (myReqId !== reqIdRef.current) return;
         setTimings(res.timings);
         setSyncedAt(res.fetchedAt || null);
         setApproximate(!!res.approximate);
+        shownKeyRef.current = key;
       })
       .catch((err) => {
         if (myReqId !== reqIdRef.current) return;
-        setTimings(null);
-        setError(err && err.message ? err.message : "সময়সূচি আনতে ব্যর্থ হয়েছে");
+        if (shownKeyRef.current === key) {
+          setApproximate(true); // আগের সময় রেখে দেওয়া হলো
+        } else {
+          setTimings(null);
+          setError(err && err.message ? err.message : "সময়সূচি আনতে ব্যর্থ হয়েছে");
+        }
       })
       .finally(() => {
         if (myReqId !== reqIdRef.current) return;
         setLoading(false);
       });
-  }, [location, madhab, todayKey]);
+  }, [location, madhab, todayKey, retryTick]);
 
-  // §এলাকা-সার্চ (debounced, ৫০০ms) — Nominatim usage-policy-সৌজন্যে অকারণ
-  // request এড়াতে ২ অক্ষরের কম হলে বা typing চলাকালীন call হয় না।
+  // নেট ফিরলে বা অ্যাপে ফিরে এলে: সময় না থাকলে/ত্রুটি থাকলে নিজে আবার চেষ্টা
+  const needRetryRef = useRef(false);
+  needRetryRef.current = !!(location && (error || !timings));
   useEffect(() => {
-    if (searchQuery.trim().length < 2) {
-      setSearchResults([]);
-      setSearchError(null);
-      return;
+    function kick() {
+      if (needRetryRef.current && document.visibilityState !== "hidden") setRetryTick((t) => t + 1);
     }
-    const myReqId = ++searchReqIdRef.current;
-    const timer = setTimeout(() => {
-      setSearchLoading(true);
-      setSearchError(null);
-      searchBangladeshLocation(searchQuery)
-        .then((results) => {
-          if (myReqId !== searchReqIdRef.current) return;
-          setSearchResults(results);
-        })
-        .catch(() => {
-          if (myReqId !== searchReqIdRef.current) return;
-          setSearchError("এলাকা খুঁজে পাওয়া যায়নি, আবার চেষ্টা করুন");
-        })
-        .finally(() => {
-          if (myReqId !== searchReqIdRef.current) return;
-          setSearchLoading(false);
-        });
-    }, 500);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
-  // §জেলা/উপজেলা geo-dataset lazy-load — panel প্রথমবার খোলার সময়ে, অথবা
-  // location এখনো সেট-না-থাকা প্রথমবার (initial no-location screen-ও একই
-  // renderLocationPicker() ব্যবহার করে) — দুই ক্ষেত্রেই একবার fetch, cache(state)।
-  useEffect(() => {
-    if ((!locationPanelOpen && location) || geoData || geoLoading) return;
-    setGeoLoading(true);
-    import("../../legacy/bangladeshGeoData.js")
-      .then((mod) => setGeoData({ districts: mod.BD_DISTRICTS, upazilas: mod.BD_UPAZILAS }))
-      .catch(() => setGeoData(null))
-      .finally(() => setGeoLoading(false));
-  }, [locationPanelOpen, location, geoData, geoLoading]);
+    window.addEventListener("online", kick);
+    document.addEventListener("visibilitychange", kick);
+    return () => {
+      window.removeEventListener("online", kick);
+      document.removeEventListener("visibilitychange", kick);
+    };
+  }, []);
 
   function applyLocation(loc) {
     setLocationState(loc);
     saveLocation(loc);
     setLocationPanelOpen(false);
-    setSearchQuery("");
-    setSearchResults([]);
-    setFilterDistrictId("");
-    setFilterUpazilaId("");
   }
 
   // §GPS reverse-geocode(owner-instruction, ১৮ সেপ্টেম্বর ২০২৬): শুধু lat/lon
@@ -479,7 +449,7 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
   function handleRefresh() {
     if (gpsBusy || loading) return;
     if (!location || location.source !== "gps") {
-      if (location) setLocationState({ ...location });
+      setRetryTick((t) => t + 1);
       return;
     }
     setGpsBusy(true);
@@ -586,36 +556,13 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [gpsPopup, gpsBusy]);
 
+  // অবস্থান-শিট খোলা থাকলে ব্যাক-বাটনে শিট বন্ধ হয় (অ্যাপ নয়)
+  useBackLayer(locationPanelOpen, () => setLocationPanelOpen(false));
+
   function handleMadhabChange(m) {
     setMadhabState(m);
     saveMadhab(m);
     setMadhabPanelOpen(false);
-  }
-
-  // §জেলা/উপজেলা ফিল্টার প্রয়োগ (নতুন, owner-instruction) — জেলা-শুধু বাছাই হলে
-  // সরকারি DC-office lat/lon(bangladeshGeoData.js) সরাসরি ব্যবহার হয় (কোনো extra
-  // API-call লাগে না); উপজেলা-সহ বাছাই হলে Nominatim দিয়ে সেই নির্দিষ্ট উপজেলার
-  // সঠিক lat/lon আনা হয় (fail করলে জেলা-কেন্দ্রের coordinate-এ gracefully fallback,
-  // ইউজার কখনো আটকে যাবে না)।
-  function applyFilterSelection() {
-    if (!geoData || !filterDistrictId) return;
-    const district = geoData.districts.find((d) => d.id === filterDistrictId);
-    if (!district) return;
-    if (!filterUpazilaId) {
-      applyLocation({ lat: district.lat, lon: district.lon, name: district.name, source: "filter" });
-      return;
-    }
-    const upazila = geoData.upazilas.find((u) => u.id === filterUpazilaId);
-    if (!upazila) return;
-    const combinedName = `${upazila.name}, ${district.name}`;
-    setFilterBusy(true);
-    searchBangladeshLocation(`${upazila.name}, ${district.name}`)
-      .then((results) => {
-        if (results.length > 0) applyLocation({ ...results[0], name: combinedName });
-        else applyLocation({ lat: district.lat, lon: district.lon, name: combinedName, source: "filter" });
-      })
-      .catch(() => applyLocation({ lat: district.lat, lon: district.lon, name: combinedName, source: "filter" }))
-      .finally(() => setFilterBusy(false));
   }
 
   // §৪.১ bonus-derive — পূর্ণ schedule(আজকের সব ওয়াক্ত+সংশ্লিষ্ট time)
@@ -740,179 +687,6 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
     return Math.min(1, Math.max(0, (now.getTime() - waqtInfo.start.getTime()) / total));
   }, [waqtInfo, now]);
 
-  // ---- এলাকা-সার্চ+quick-shortcut+GPS — একই panel initial-state ও header দুই
-  // জায়গাতেই reuse হয়(§Nominatim-নোট, publicToolsGeocode.js) ----
-  function renderLocationPicker() {
-    return /*#__PURE__*/React.createElement(
-      "div",
-      { className: "flex flex-col gap-2 w-full" },
-      /*#__PURE__*/React.createElement(
-        "button",
-        {
-          type: "button",
-          disabled: gpsBusy,
-          onClick: handleUseGps,
-          className:
-            "h-10 px-4 rounded-xl font-bold text-white text-sm bg-emerald-900 flex items-center justify-center gap-2 shadow-sm disabled:opacity-50",
-        },
-        gpsBusy && /*#__PURE__*/React.createElement(Loader2, { size: 15, className: "animate-spin" }),
-        "📍 GPS দিয়ে সঠিক অবস্থান নিন"
-      ),
-      // §জেলা/উপজেলা ফিল্টার (নতুন) — cascading dropdown, geoData lazy-loaded
-      /*#__PURE__*/React.createElement(
-        "div",
-        { className: "border-t border-slate-100 pt-2 flex flex-col gap-1.5" },
-        /*#__PURE__*/React.createElement("div", { className: "text-xs text-slate-400 px-1" }, "ম্যানুয়ালি এলাকা নির্বাচন করুন:"),
-        geoLoading &&
-          /*#__PURE__*/React.createElement(
-            "div",
-            { className: "text-sm text-slate-500 flex items-center gap-1.5 px-1" },
-            /*#__PURE__*/React.createElement(Loader2, { size: 12, className: "animate-spin" }),
-            "জেলার তালিকা আনা হচ্ছে..."
-          ),
-        geoData &&
-          /*#__PURE__*/React.createElement(
-            "div",
-            { className: "flex gap-1.5" },
-            /*#__PURE__*/React.createElement(
-              "div",
-              { className: "flex-1 relative" },
-              /*#__PURE__*/React.createElement(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => setDistrictPickerOpen((v) => !v),
-                  className:
-                    "w-full h-9 px-2 rounded-lg border border-slate-200 text-sm bg-white flex items-center justify-between " +
-                    (filterDistrictId ? "text-slate-800" : "text-slate-400"),
-                },
-                filterDistrictId
-                  ? geoData.districts.find((d) => d.id === filterDistrictId).name
-                  : "জেলা বাছাই করুন",
-                /*#__PURE__*/React.createElement(ChevronDown, { size: 12 })
-              ),
-              districtPickerOpen &&
-                /*#__PURE__*/React.createElement(
-                  "div",
-                  { className: "absolute left-0 right-0 mt-1 bg-white rounded-xl shadow-md border border-slate-200 p-1.5 z-30 flex flex-col gap-1" },
-                  /*#__PURE__*/React.createElement("input", {
-                    type: "text",
-                    autoFocus: true,
-                    value: districtSearchQuery,
-                    onChange: (e) => setDistrictSearchQuery(e.target.value),
-                    placeholder: "জেলার নাম লিখে খুঁজুন...",
-                    className: "h-8 px-2 rounded-lg border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700",
-                  }),
-                  /*#__PURE__*/React.createElement(
-                    "div",
-                    { className: "flex flex-col max-h-40 overflow-y-auto" },
-                    geoData.districts
-                      .filter((d) => d.name.includes(districtSearchQuery.trim()))
-                      .map((d) =>
-                        /*#__PURE__*/React.createElement(
-                          "button",
-                          {
-                            key: d.id,
-                            type: "button",
-                            onClick: () => {
-                              setFilterDistrictId(d.id);
-                              setFilterUpazilaId("");
-                              setDistrictPickerOpen(false);
-                              setDistrictSearchQuery("");
-                            },
-                            className:
-                              "text-left text-sm px-2 py-1.5 rounded-lg hover:bg-slate-50 " +
-                              (d.id === filterDistrictId ? "text-emerald-800 font-bold" : "text-slate-700"),
-                          },
-                          d.name
-                        )
-                      ),
-                    geoData.districts.filter((d) => d.name.includes(districtSearchQuery.trim())).length === 0 &&
-                      /*#__PURE__*/React.createElement("div", { className: "text-sm text-slate-400 px-2 py-1.5" }, "কোনো জেলা পাওয়া যায়নি")
-                  )
-                )
-            ),
-            /*#__PURE__*/React.createElement(
-              "select",
-              {
-                value: filterUpazilaId,
-                disabled: !filterDistrictId,
-                onChange: (e) => setFilterUpazilaId(e.target.value),
-                className: "flex-1 h-9 px-2 rounded-lg border border-slate-200 text-sm text-slate-800 bg-white disabled:opacity-50",
-              },
-              /*#__PURE__*/React.createElement("option", { value: "" }, "উপজেলা (ঐচ্ছিক)"),
-              geoData.upazilas
-                .filter((u) => u.districtId === filterDistrictId)
-                .map((u) => /*#__PURE__*/React.createElement("option", { key: u.id, value: u.id }, u.name))
-            )
-          ),
-        geoData &&
-          filterDistrictId &&
-          /*#__PURE__*/React.createElement(
-            "button",
-            {
-              type: "button",
-              disabled: filterBusy,
-              onClick: applyFilterSelection,
-              className: "h-9 rounded-lg bg-emerald-800 text-white text-sm font-bold flex items-center justify-center gap-1.5 disabled:opacity-50",
-            },
-            filterBusy && /*#__PURE__*/React.createElement(Loader2, { size: 12, className: "animate-spin" }),
-            "এই এলাকা নির্বাচন করুন"
-          )
-      ),
-      /*#__PURE__*/React.createElement("div", { className: "text-xs text-slate-400 px-1 pt-1" }, "অথবা লিখে সার্চ করুন:"),
-      /*#__PURE__*/React.createElement("input", {
-        type: "text",
-        value: searchQuery,
-        onChange: (e) => setSearchQuery(e.target.value),
-        placeholder: "এলাকা/উপজেলা/জেলার নাম লিখুন...",
-        className: "h-10 px-3 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-700",
-      }),
-      searchLoading &&
-        /*#__PURE__*/React.createElement(
-          "div",
-          { className: "text-sm text-slate-500 flex items-center gap-1.5 px-1" },
-          /*#__PURE__*/React.createElement(Loader2, { size: 12, className: "animate-spin" }),
-          "খোঁজা হচ্ছে..."
-        ),
-      searchError && /*#__PURE__*/React.createElement("div", { className: "text-sm text-red-600 px-1" }, searchError),
-      searchResults.length > 0 &&
-        /*#__PURE__*/React.createElement(
-          "div",
-          { className: "flex flex-col gap-0.5 max-h-40 overflow-y-auto border border-slate-100 rounded-xl" },
-          searchResults.map((r, i) =>
-            /*#__PURE__*/React.createElement(
-              "button",
-              {
-                key: i,
-                type: "button",
-                onClick: () => applyLocation(r),
-                className: "text-left text-sm px-3 py-2 hover:bg-slate-50 border-b border-slate-50 last:border-b-0",
-              },
-              r.name
-            )
-          )
-        ),
-      /*#__PURE__*/React.createElement("div", { className: "text-xs text-slate-400 px-1" }, "অথবা জনপ্রিয় শহর:"),
-      /*#__PURE__*/React.createElement(
-        "div",
-        { className: "flex flex-wrap gap-1.5" },
-        MANUAL_LOCATIONS.map((loc) =>
-          /*#__PURE__*/React.createElement(
-            "button",
-            {
-              key: loc.id,
-              type: "button",
-              onClick: () => applyLocation({ lat: loc.lat, lon: loc.lon, name: loc.name, source: "manual" }),
-              className: "px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-sm text-emerald-900",
-            },
-            loc.name
-          )
-        )
-      )
-    );
-  }
-
   // ---- শর্টকাট: কিবলা/মাসিক সূচি এই পেজের ভেতরেই খোলে, "← সময়সূচি" দিয়ে ফেরত ----
   if (sub) {
     const SubComp = sub === "qibla" ? Qibla : MonthlyPrayerSchedule;
@@ -939,7 +713,7 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
         { className: "text-lg font-semibold", style: { color: "var(--theme-primary, #0E4B43)", fontFamily: "'Noto Serif Bengali', serif" } },
         "সালাতের সময়সূচি দেখতে অবস্থান লাগবে"
       ),
-      /*#__PURE__*/React.createElement("div", { className: "w-full max-w-xs" }, renderLocationPicker()),
+      /*#__PURE__*/React.createElement("div", { className: "w-full max-w-sm bg-white rounded-3xl border border-slate-200 shadow-sm p-4 text-left" }, /*#__PURE__*/React.createElement(LocationPicker, { gpsBusy, onUseGps: handleUseGps, onSelect: applyLocation, currentName: "" })),
       error && /*#__PURE__*/React.createElement("p", { className: "text-sm text-red-600 mt-1" }, error)
     );
   }
@@ -1253,27 +1027,54 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
           )
         )
       ),
-      locationPanelOpen &&
+    ),
+    // §অবস্থান-শিট: নিচ থেকে ওঠে, বাইরে ট্যাপ বা ✕-এ বন্ধ (আগের ভাসমান প্যানেল নিচের কার্ড ঢেকে দিত)
+    locationPanelOpen &&
+      /*#__PURE__*/React.createElement(
+        "div",
+        { className: "fixed inset-0 z-[60] flex items-end justify-center", role: "dialog", "aria-modal": true, "aria-label": "অবস্থান বেছে নিন" },
+        /*#__PURE__*/React.createElement("div", { className: "absolute inset-0", style: { background: "rgba(10,25,21,0.5)" }, onClick: () => setLocationPanelOpen(false) }),
         /*#__PURE__*/React.createElement(
           "div",
-          { className: "absolute left-4 right-4 mt-2 bg-white rounded-2xl shadow-md border border-slate-200 p-3 z-20 max-h-[70vh] overflow-y-auto" },
-          renderLocationPicker()
+          { className: "relative w-full max-w-md bg-[#F9FAF7] rounded-t-3xl shadow-2xl flex flex-col", style: { maxHeight: "90vh", borderTop: "2px solid #C89B3C" } },
+          /*#__PURE__*/React.createElement("div", { className: "mx-auto mt-2 mb-1 w-10 h-1 rounded-full bg-slate-300", "aria-hidden": true }),
+          /*#__PURE__*/React.createElement(
+            "div",
+            { className: "flex items-center justify-between px-5 pt-1 pb-3" },
+            /*#__PURE__*/React.createElement(
+              "div",
+              { className: "leading-tight" },
+              /*#__PURE__*/React.createElement("div", { className: "text-[18px] font-bold", style: { color: "var(--theme-primary, #0E4B43)", fontFamily: "'Noto Serif Bengali', serif" } }, "অবস্থান বেছে নিন"),
+              /*#__PURE__*/React.createElement("div", { className: "text-[12px] text-slate-500 mt-0.5" }, "সঠিক সময়ের জন্য আপনার এলাকা দিন")
+            ),
+            /*#__PURE__*/React.createElement("button", { type: "button", "aria-label": "বন্ধ করুন", onClick: () => setLocationPanelOpen(false), className: "w-10 h-10 rounded-full bg-white border border-slate-200 flex items-center justify-center text-slate-600 active:opacity-60" }, /*#__PURE__*/React.createElement(X, { size: 18 }))
+          ),
+          /*#__PURE__*/React.createElement(
+            "div",
+            { className: "overflow-y-auto px-5 pb-8", style: { paddingBottom: "calc(2rem + env(safe-area-inset-bottom, 0px))" } },
+            /*#__PURE__*/React.createElement(LocationPicker, { gpsBusy, onUseGps: handleUseGps, onSelect: applyLocation, currentName: location.name })
+          )
         )
-    ),
+      ),
     gpsBanner,
     gpsPopupEl,
     approximate &&
       /*#__PURE__*/React.createElement(
         "div",
         { className: "mx-4 mb-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5" },
-        "⚠️ ইন্টারনেট সমস্যার কারণে আনুমানিক (পুরনো cache) সময় দেখানো হচ্ছে"
+        "⚠️ ইন্টারনেট সমস্যা — আগে সংরক্ষিত সময় দেখানো হচ্ছে (কয়েক মিনিটের ফারাক হতে পারে)"
       ),
     error &&
       !timings &&
       /*#__PURE__*/React.createElement(
         "div",
-        { className: "mx-4 mb-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5" },
-        error
+        { className: "mx-4 mb-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 flex flex-col gap-2" },
+        /*#__PURE__*/React.createElement("div", null, error),
+        /*#__PURE__*/React.createElement(
+          "button",
+          { type: "button", disabled: loading, onClick: () => setRetryTick((t) => t + 1), className: "self-start min-h-[40px] px-4 rounded-full bg-white border border-red-200 text-[13px] font-bold text-red-700 disabled:opacity-60 active:opacity-70" },
+          loading ? "চেষ্টা চলছে…" : "আবার চেষ্টা করুন"
+        )
       ),
     loading &&
       !timings &&
