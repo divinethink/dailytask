@@ -1,6 +1,7 @@
 // publicToolsPrayerApi.js — "সময়সূচি" ট্যাব, Aladhan API wrapper+cache
 // data/ layer(Dev Rule ২): external API call এই ফাইলেই সীমাবদ্ধ, component কখনো সরাসরি fetch() করে না।
 //
+// ১১ ডিসেম্বর ২০২৬: শেষ ভরসা এখন ফোনেই হিসাব (prayerCalc.js) — নেট/ক্যাশ কিছু না থাকলেও সময় সবসময় আসে।
 // নির্ভরযোগ্যতা (১০ ডিসেম্বর ২০২৬): আগে এক দিনের একটাই cache-স্লট ছিল ও একবার fetch ব্যর্থ হলেই
 // ইংরেজি "Failed to fetch" দেখাত। এখন:
 //  ১) প্রতি request-এ ১০ সেকেন্ড timeout + সর্বোচ্চ ২ বার আবার চেষ্টা (নেট নেই জানা থাকলে সাথে সাথে cache)।
@@ -8,6 +9,8 @@
 //     তাই নেট না থাকলেও পুরো মাস ঠিক সময় দেখায়।
 //  ৩) cache-এর ক্রম: ঠিক একই জায়গার আজকের cache → মাসিক cache → কাছাকাছি (≈১৬ কিমি) জায়গার cache (আনুমানিক)।
 //  ৪) সবই ব্যর্থ হলে বাংলা বার্তা।
+
+import { computePrayerTimes } from "./prayerCalc.js";
 
 const ALADHAN_BASE = "https://api.aladhan.com/v1";
 const DAILY_CACHE_KEY = "dt_pt_prayer_cache";
@@ -178,6 +181,15 @@ function findMonthTimings(date, lat, lon, madhab) {
   return null;
 }
 
+// ---------------- ফোনে হিসাব ----------------
+// ডিভাইসের টাইমজোন ধরে (অ্যাপ বাকি সব জায়গায় সময় ডিভাইসের তারিখে বসায়, তাই একই ধারণা)।
+function computedDailyTimings({ lat, lon, madhab, date }) {
+  const tz = -date.getTimezoneOffset() / 60;
+  const t = computePrayerTimes({ lat, lon, madhab, year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(), tz });
+  if (!t) return null;
+  return { id: `${dateKeyFor(date)}_${r2(lat)}_${r2(lon)}_${madhab}`, timings: t, fetchedAt: null, approximate: false, computed: true };
+}
+
 // ---------------- দৈনিক ----------------
 function peekCachedDailyTimings({ lat, lon, madhab, date }) {
   const id = `${dateKeyFor(date)}_${r2(lat)}_${r2(lon)}_${madhab}`;
@@ -230,7 +242,7 @@ function warmMonthCache({ lat, lon, madhab, date, retryDelays }) {
 }
 
 // দৈনিক নামাজের সময়সূচি — cache-key date+lat/lon(২ দশমিক)+madhab-নির্ভর।
-async function fetchDailyPrayerTimes({ lat, lon, madhab, date, retryDelays }) {
+async function fetchDailyInner({ lat, lon, madhab, date, retryDelays }) {
   const dKey = dateKeyFor(date);
   const cacheId = `${dKey}_${r2(lat)}_${r2(lon)}_${madhab}`;
   const cache = readCache(DAILY_CACHE_KEY);
@@ -252,15 +264,25 @@ async function fetchDailyPrayerTimes({ lat, lon, madhab, date, retryDelays }) {
     if (cached) { diag({ ev: "daily", source: "daily-cache", why }); return { ...cached, approximate: false }; }
     const m = findMonthTimings(date, lat, lon, madhab);
     if (m && !m.nearby) { diag({ ev: "daily", source: "month-cache", why }); return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: false }; }
-    // ৩) কাছাকাছি জায়গার cache — আনুমানিক
-    if (m && m.nearby) { diag({ ev: "daily", source: "nearby-month-cache", why }); return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: true }; }
-    if (cache && cache.dateKey === dKey && cache.madhab === madhab && typeof cache.lat === "number" && near(cache.lat, lat) && near(cache.lon, lon) && cache.timings) {
-      diag({ ev: "daily", source: "nearby-daily-cache", why });
-      return { ...cache, approximate: true };
+    // ৩) ফোনে হিসাব — ঠিক এই স্থানাঙ্কের জন্য, নেট লাগে না
+    const c = computedDailyTimings({ lat, lon, madhab, date });
+    if (c) {
+      diag({ ev: "daily", source: "computed", why });
+      return c;
     }
     diag({ ev: "daily", source: "FAILED-no-cache", why });
     throw friendlyError();
   }
 }
 
-export { fetchDailyPrayerTimes, fetchMonthlyPrayerTimes, peekCachedDailyTimings, warmMonthCache, OFFLINE_MESSAGE };
+// একই সময়ে একই অনুরোধ (সময়সূচি পাতা, চলমান-সালাত কার্ড ইত্যাদি) একটাই যায়
+const inflightDaily = new Map();
+function fetchDailyPrayerTimes(args) {
+  const id = `${dateKeyFor(args.date)}_${r2(args.lat)}_${r2(args.lon)}_${args.madhab}`;
+  if (inflightDaily.has(id)) return inflightDaily.get(id);
+  const p = fetchDailyInner(args).finally(() => inflightDaily.delete(id));
+  inflightDaily.set(id, p);
+  return p;
+}
+
+export { fetchDailyPrayerTimes, fetchMonthlyPrayerTimes, peekCachedDailyTimings, computedDailyTimings, warmMonthCache, OFFLINE_MESSAGE };

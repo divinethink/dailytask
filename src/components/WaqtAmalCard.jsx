@@ -3,7 +3,7 @@
 // সময়সূচি: সেভ-করা লোকেশন+মাযহাবে data-layer(publicToolsPrayerApi.js)-এর cache/fetch; না পেলে আনুমানিক ডিফল্ট সময়।
 // React global(window.React, globals.js)।
 import { getSavedLocation, getSavedMadhab } from "../legacy/publicToolsSettings.js";
-import { fetchDailyPrayerTimes, peekCachedDailyTimings } from "../legacy/publicToolsPrayerApi.js";
+import { fetchDailyPrayerTimes, peekCachedDailyTimings, computedDailyTimings } from "../legacy/publicToolsPrayerApi.js";
 
 const { useState, useEffect, useMemo } = React;
 
@@ -138,6 +138,11 @@ export function WaqtAmalCard() {
     try {
       const cached = peekCachedDailyTimings({ lat: loc.lat, lon: loc.lon, madhab, date: d });
       if (cached && cached.timings) setTimings(cached.timings);
+      else {
+        // ক্যাশ নেই: কোডের স্থির FALLBACK সময়ের বদলে ফোনে হিসাব করা আসল সময়
+        const c = computedDailyTimings({ lat: loc.lat, lon: loc.lon, madhab, date: d });
+        if (c) setTimings(c.timings);
+      }
     } catch {}
     fetchDailyPrayerTimes({ lat: loc.lat, lon: loc.lon, madhab, date: d })
       .then((res) => { if (alive && res && res.timings) setTimings(res.timings); })

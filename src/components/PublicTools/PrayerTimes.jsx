@@ -14,7 +14,7 @@ import {
   detectGpsLocation,
   getGeoPermissionState,
 } from "../../legacy/publicToolsSettings.js";
-import { fetchDailyPrayerTimes, peekCachedDailyTimings } from "../../legacy/publicToolsPrayerApi.js";
+import { fetchDailyPrayerTimes, peekCachedDailyTimings, computedDailyTimings } from "../../legacy/publicToolsPrayerApi.js";
 import { reverseGeocodeBangladesh, nearestDistrictName } from "../../legacy/publicToolsGeocode.js";
 import { ChevronDown, ChevronLeft, Loader2, RefreshIcon, X } from "../icons.jsx";
 import { Qibla } from "./Qibla.jsx";
@@ -291,6 +291,7 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
     return c ? c.fetchedAt : null;
   });
   const [approximate, setApproximate] = useState(false);
+  const [computed, setComputed] = useState(false); // সময় ফোনে হিসাব করা (ক্যাশ/নেট ছাড়া)
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [now, setNow] = useState(() => new Date());
@@ -326,9 +327,13 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
     if (cachedNow) {
       setTimings(cachedNow.timings);
       setSyncedAt(cachedNow.fetchedAt);
+      setComputed(false);
       shownKeyRef.current = key;
     } else if (shownKeyRef.current !== key) {
-      setTimings(null);
+      // ক্যাশ নেই: ফাঁকা না রেখে সাথে সাথে ফোনে হিসাব করা সময় দেখানো (নেট এলে নিচের fetch সেটা বদলে দেয়)
+      const c = computedDailyTimings({ lat: location.lat, lon: location.lon, madhab, date: new Date() });
+      setTimings(c ? c.timings : null);
+      setComputed(!!c);
       setSyncedAt(null);
     }
     fetchDailyPrayerTimes({ lat: location.lat, lon: location.lon, madhab, date: new Date() })
@@ -337,6 +342,7 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
         setTimings(res.timings);
         setSyncedAt(res.fetchedAt || null);
         setApproximate(!!res.approximate);
+        setComputed(!!res.computed);
         shownKeyRef.current = key;
       })
       .catch((err) => {
@@ -356,7 +362,7 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
 
   // নেট ফিরলে বা অ্যাপে ফিরে এলে: সময় না থাকলে/ত্রুটি থাকলে নিজে আবার চেষ্টা
   const needRetryRef = useRef(false);
-  needRetryRef.current = !!(location && (error || !timings));
+  needRetryRef.current = !!(location && (error || !timings || computed));
   useEffect(() => {
     function kick() {
       if (needRetryRef.current && document.visibilityState !== "hidden") setRetryTick((t) => t + 1);
@@ -457,7 +463,8 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
       .then((g) => {
         writeGpsIssue(null);
         setGpsIssue(null);
-        const moved = Math.abs(g.lat - location.lat) > 0.01 || Math.abs(g.lon - location.lon) > 0.01;
+        // ≈৫ কিমির কম সরলে নাম/ক্যাশ বদলানো হয় না (মোবাইলের অবস্থান কয়েক কিমি এদিক-ওদিক হয়)
+        const moved = Math.abs(g.lat - location.lat) > 0.05 || Math.abs(g.lon - location.lon) > 0.05;
         const base = moved ? g : location;
         const needName = moved || !location.name || location.name === "GPS অবস্থান";
         return (needName ? resolveGpsName(base) : Promise.resolve(location.name)).then((name) => {
@@ -1063,6 +1070,13 @@ export function PrayerTimes({ layout, tabLayout } = {}) {
         "div",
         { className: "mx-4 mb-2 text-sm text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-1.5" },
         "⚠️ ইন্টারনেট সমস্যা — আগে সংরক্ষিত সময় দেখানো হচ্ছে (কয়েক মিনিটের ফারাক হতে পারে)"
+      ),
+    computed &&
+      timings &&
+      /*#__PURE__*/React.createElement(
+        "div",
+        { className: "mx-4 mb-2 text-[12px] text-slate-500 px-1" },
+        "সময়গুলো ফোনেই হিসাব করা হয়েছে; ইন্টারনেট পেলে নিজে মিলিয়ে নেবে।"
       ),
     error &&
       !timings &&

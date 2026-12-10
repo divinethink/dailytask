@@ -23,17 +23,34 @@ const reset = () => { Object.keys(store).forEach((k) => delete store[k]); calls 
 const base = { lat: 23.7289, lon: 90.4084, madhab: 1, retryDelays: [0, 0] };
 const D = (d) => new Date(2026, 11, d, 12, 0, 0);
 
-test("নেট ব্যর্থ ও cache নেই → বাংলা বার্তা (ইংরেজি Failed to fetch নয়)", async () => {
+test("নেট ব্যর্থ ও cache নেই → ফোনে হিসাব করা সময় (কখনো ফাঁকা/ইংরেজি ত্রুটি নয়)", async () => {
   reset();
   stubFetch(() => { throw new TypeError("Failed to fetch"); });
-  await assert.rejects(() => fetchDailyPrayerTimes({ ...base, date: D(10) }), (e) => e.message === OFFLINE_MESSAGE);
+  const r = await fetchDailyPrayerTimes({ ...base, date: D(10) });
+  assert.equal(r.computed, true);
+  assert.match(r.timings.Fajr, /^\d\d:\d\d$/);
   assert.equal(calls.length, 3); // ১ + ২ বার আবার চেষ্টা
+});
+
+test("মেরু-অঞ্চলে হিসাব অচল হলে বাংলা বার্তা", async () => {
+  reset();
+  stubFetch(() => { throw new TypeError("Failed to fetch"); });
+  await assert.rejects(() => fetchDailyPrayerTimes({ ...base, lat: 78, date: D(10) }), (e) => e.message === OFFLINE_MESSAGE);
+});
+
+test("একই সময়ে একই অনুরোধ একটাই যায়", async () => {
+  reset();
+  stubFetch((u) => (u.includes("/timings/") ? ok({ data: { timings: T } }) : ok(monthJson(31))));
+  const d = D(10);
+  await Promise.all([1, 2, 3, 4].map(() => fetchDailyPrayerTimes({ ...base, date: d })));
+  assert.equal(calls.filter((u) => u.includes("/timings/")).length, 1);
 });
 
 test("4xx হলে আবার চেষ্টা নয়", async () => {
   reset();
   stubFetch(() => bad(400));
-  await assert.rejects(() => fetchDailyPrayerTimes({ ...base, date: D(10) }));
+  const r = await fetchDailyPrayerTimes({ ...base, date: D(10) });
+  assert.equal(r.computed, true);
   assert.equal(calls.length, 1);
 });
 
@@ -59,16 +76,15 @@ test("একদিন সফল হলে পরের দিনগুলো ন
   assert.equal(p.timings.Fajr, "05:29");
 });
 
-test("কাছাকাছি জায়গার cache হলে আনুমানিক চিহ্ন", async () => {
+test("নতুন জায়গায় নেট না থাকলে ওই জায়গার জন্যই ফোনে হিসাব (পুরনো জায়গার সময় নয়)", async () => {
   reset();
   stubFetch((u) => (u.includes("/timings/") ? ok({ data: { timings: T } }) : ok(monthJson(31))));
   await fetchDailyPrayerTimes({ ...base, date: D(10) });
   await warmMonthCache({ ...base, date: D(10) });
   stubFetch(() => { throw new TypeError("Failed to fetch"); });
   const r = await fetchDailyPrayerTimes({ ...base, lat: base.lat + 0.08, date: D(12) });
-  assert.equal(r.approximate, true);
-  assert.ok(r.timings.Fajr);
-  await assert.rejects(() => fetchDailyPrayerTimes({ ...base, lat: base.lat + 1, date: D(12) }));
+  assert.equal(r.computed, true);
+  assert.equal(r.approximate, false);
 });
 
 test("মাসের শেষ দিকে পরের মাসও নামানো হয়; শেষ ৩ মাসই থাকে", async () => {
