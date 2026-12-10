@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>নামাজের সময় — ডিবাগ</title>
+<style>
+body{font-family:sans-serif;margin:0;padding:16px;background:#F4F7F1;color:#1A2621}
+button{min-height:48px;padding:0 20px;border-radius:14px;border:0;background:#0E4B43;color:#fff;font-size:16px;font-weight:700;margin:4px 6px 4px 0}
+button.s{background:#fff;color:#0E4B43;border:1px solid #0E4B43}
+button:disabled{opacity:.5}
+pre{white-space:pre-wrap;word-break:break-word;background:#fff;border:1px solid #D9DFDA;border-radius:12px;padding:12px;font-size:13px;line-height:1.5}
+</style></head><body>
+<h2 style="margin:0 0 8px">সময়সূচি ডিবাগ</h2>
+<p style="margin:0 0 10px;font-size:14px">"পরীক্ষা চালান" চাপুন (প্রায় ৩০ সেকেন্ড লাগতে পারে)। শেষে "কপি করুন" চেপে পুরো লেখা চ্যাটে পাঠান। এই পাতা অ্যাপের কিছু বদলায় না।</p>
+<button id="run">পরীক্ষা চালান</button><button id="copy" class="s">কপি করুন</button>
+<pre id="out">এখনো চালানো হয়নি।</pre>
+<script>
+var out = document.getElementById("out"), lines = [];
+function log(s){ lines.push(s); out.textContent = lines.join("\n"); }
+var LAT = 23.7289, LON = 90.4084;
+function ts(){ return Math.floor(Date.now()/1000); }
+var URL_DAILY = function(){ return "https://api.aladhan.com/v1/timings/" + ts() + "?latitude=" + LAT + "&longitude=" + LON + "&method=1&school=1"; };
+var URL_CAL = function(){ var d = new Date(); return "https://api.aladhan.com/v1/calendar/" + d.getFullYear() + "/" + (d.getMonth()+1) + "?latitude=" + LAT + "&longitude=" + LON + "&method=1&school=1"; };
+
+function timed(url, opts, label){
+  var t0 = Date.now();
+  var ctrl = new AbortController();
+  var timer = setTimeout(function(){ ctrl.abort(); }, 10000);
+  opts = opts || {}; opts.signal = ctrl.signal;
+  return fetch(url, opts).then(function(r){
+    clearTimeout(timer);
+    var ms = Date.now() - t0;
+    if (r.type === "opaque") return { label: label, result: "পৌঁছেছে (opaque, no-cors)", ms: ms, ok: true };
+    return r.text().then(function(t){
+      return { label: label, result: "HTTP " + r.status + " | " + r.statusText + " | " + t.length + " বাইট" + (r.ok ? "" : " | বডি: " + t.slice(0,120)), ms: ms, ok: r.ok };
+    });
+  }).catch(function(e){
+    clearTimeout(timer);
+    return { label: label, result: "ব্যর্থ: " + (e && e.name) + " — " + (e && e.message), ms: Date.now() - t0, ok: false };
+  });
+}
+function show(r){ log("• " + r.label + ": " + r.result + " (" + r.ms + " ms)"); }
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+
+async function run(){
+  document.getElementById("run").disabled = true;
+  lines = []; log("সময়: " + new Date().toString());
+  log("");
+  log("== ১. পরিবেশ ==");
+  log("UA: " + navigator.userAgent);
+  log("onLine: " + navigator.onLine);
+  var c = navigator.connection;
+  log("সংযোগ: " + (c ? (c.effectiveType + ", downlink=" + c.downlink + ", saveData=" + c.saveData) : "অজানা"));
+  log("ServiceWorker controller: " + (navigator.serviceWorker && navigator.serviceWorker.controller ? "আছে" : "নেই"));
+  log("");
+  log("== ২. নিরপেক্ষ পরীক্ষা (নেট আছে কিনা) ==");
+  show(await timed("https://www.gstatic.com/generate_204", { mode: "no-cors", cache: "no-store" }, "Google gstatic (no-cors)"));
+  show(await timed("https://nominatim.openstreetmap.org/reverse?format=json&lat=23.73&lon=90.41&zoom=10", { cache: "no-store" }, "Nominatim (cors)"));
+  log("");
+  log("== ৩. Aladhan — একটা একটা করে ==");
+  show(await timed(URL_DAILY(), { cache: "no-store" }, "দৈনিক (cors)"));
+  show(await timed(URL_DAILY(), { mode: "no-cors", cache: "no-store" }, "দৈনিক (no-cors)"));
+  show(await timed(URL_CAL(), { cache: "no-store" }, "মাসিক (cors)"));
+  show(await timed("https://api.aladhan.com/v1/currentTime?zone=Asia/Dhaka", { cache: "no-store" }, "ছোট endpoint /currentTime (cors)"));
+  log("");
+  log("== ৪. একসাথে ৫টা একই অনুরোধ (অ্যাপ যেমন করে) ==");
+  var burst = await Promise.all([1,2,3,4,5].map(function(i){ return timed(URL_DAILY(), { cache: "no-store" }, "burst#" + i); }));
+  burst.forEach(show);
+  log("সফল: " + burst.filter(function(b){return b.ok;}).length + "/5");
+  log("");
+  log("== ৫. ১০ সেকেন্ড থেমে আবার একটা ==");
+  await sleep(10000);
+  show(await timed(URL_DAILY(), { cache: "no-store" }, "দৈনিক (cors) — বিরতির পর"));
+  log("");
+  log("== ৬. অ্যাপের সংরক্ষিত ডেটা ==");
+  ["dt_pt_location","dt_pt_madhab","dt_pt_prayer_cache","dt_pt_prayer_cache_monthly"].forEach(function(k){
+    var v = null; try { v = localStorage.getItem(k); } catch(e){}
+    log(k + ": " + (v === null ? "নেই" : (k.indexOf("cache") > -1 ? v.length + " অক্ষর | শুরু: " + v.slice(0,90) : v)));
+  });
+  log("");
+  log("শেষ। এখন 'কপি করুন' চাপুন।");
+  document.getElementById("run").disabled = false;
+}
+document.getElementById("run").onclick = run;
+document.getElementById("copy").onclick = function(){
+  var t = out.textContent;
+  if (navigator.clipboard) navigator.clipboard.writeText(t).then(function(){ alert("কপি হয়েছে"); }, function(){ alert("কপি হয়নি — লেখাটা চেপে ধরে নিজে কপি করুন"); });
+  else alert("কপি হয়নি — লেখাটা চেপে ধরে নিজে কপি করুন");
+};
+</script></body></html>
