@@ -65,6 +65,20 @@ function cleanTimings(t) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// ---------------- ডায়াগনস্টিক লগ ----------------
+// মাঝে মাঝে ব্যর্থ হওয়ার কারণ ধরতে: প্রতিটা চেষ্টার ফল শেষ ৪০টা এই ডিভাইসেই থাকে (কোথাও পাঠানো হয় না)।
+// অবস্থান/স্থানাঙ্ক লেখা হয় না। দেখার পাতা: /prayer-debug.html
+const DIAG_KEY = "dt_pt_diag";
+const DIAG_MAX = 40;
+function diag(entry) {
+  try {
+    const list = readCache(DIAG_KEY);
+    const arr = Array.isArray(list) ? list : [];
+    arr.push({ t: new Date().toISOString(), online: !isOffline(), ...entry });
+    writeCache(DIAG_KEY, arr.slice(-DIAG_MAX));
+  } catch {}
+}
+
 function isOffline() {
   try {
     return typeof navigator !== "undefined" && navigator.onLine === false;
@@ -74,16 +88,22 @@ function isOffline() {
 }
 
 // timeout + retry সহ JSON আনা। 4xx (429 বাদে) হলে আবার চেষ্টা নয়।
-async function fetchJson(url, retryDelays) {
+async function fetchJson(url, retryDelays, kind) {
   const delays = Array.isArray(retryDelays) ? retryDelays : RETRY_DELAYS;
   let lastErr = null;
   for (let i = 0; i <= delays.length; i++) {
     if (isOffline()) throw lastErr || new Error("offline");
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
     const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
+    const t0 = Date.now();
     try {
       const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
-      if (res.ok) return await res.json();
+      if (res.ok) {
+        const body = await res.json();
+        diag({ ev: "try", kind: kind || "?", n: i + 1, ok: true, status: res.status, ms: Date.now() - t0 });
+        return body;
+      }
+      diag({ ev: "try", kind: kind || "?", n: i + 1, ok: false, status: res.status, ms: Date.now() - t0 });
       const err = new Error("http " + res.status);
       if (res.status >= 400 && res.status < 500 && res.status !== 429) {
         err.fatal = true;
@@ -92,6 +112,7 @@ async function fetchJson(url, retryDelays) {
       lastErr = err;
     } catch (e) {
       if (e && e.fatal) throw e;
+      if (!(e && /^http /.test(e.message || ""))) diag({ ev: "try", kind: kind || "?", n: i + 1, ok: false, err: (e && e.name) + ": " + (e && e.message), ms: Date.now() - t0 });
       lastErr = e;
     } finally {
       if (timer) clearTimeout(timer);
@@ -173,7 +194,7 @@ async function fetchMonthlyPrayerTimes({ lat, lon, madhab, year, month, retryDel
   const slots = readMonthSlots();
   const url = `${ALADHAN_BASE}/calendar/${year}/${month}?latitude=${lat}&longitude=${lon}&method=${METHOD}&school=${madhab}`;
   try {
-    const json = await fetchJson(url, retryDelays);
+    const json = await fetchJson(url, retryDelays, "monthly");
     if (!json || !Array.isArray(json.data) || json.data.length === 0) throw new Error("malformed monthly response");
     const slot = { id: cacheId, year, month, lat, lon, madhab, days: trimDays(json.data), fetchedAt: Date.now() };
     writeMonthSlot(slot);
@@ -218,22 +239,26 @@ async function fetchDailyPrayerTimes({ lat, lon, madhab, date, retryDelays }) {
   const timestamp = Math.floor(date.getTime() / 1000);
   const url = `${ALADHAN_BASE}/timings/${timestamp}?latitude=${lat}&longitude=${lon}&method=${METHOD}&school=${madhab}`;
   try {
-    const json = await fetchJson(url, retryDelays);
+    const json = await fetchJson(url, retryDelays, "daily");
     if (!json || !json.data || !json.data.timings) throw new Error("malformed prayer-time response");
     const result = { id: cacheId, dateKey: dKey, lat, lon, madhab, timings: cleanTimings(json.data.timings), fetchedAt: Date.now() };
     writeCache(DAILY_CACHE_KEY, result);
+    diag({ ev: "daily", source: "network" });
     warmMonthCache({ lat, lon, madhab, date, retryDelays });
     return { ...result, approximate: false };
   } catch (err) {
     // ১) একই জায়গার আজকের cache  ২) একই জায়গার মাসিক cache — দুটোই সঠিক সময়, তাই "আনুমানিক" নয়
-    if (cached) return { ...cached, approximate: false };
+    const why = (err && err.name) + ": " + (err && err.message);
+    if (cached) { diag({ ev: "daily", source: "daily-cache", why }); return { ...cached, approximate: false }; }
     const m = findMonthTimings(date, lat, lon, madhab);
-    if (m && !m.nearby) return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: false };
+    if (m && !m.nearby) { diag({ ev: "daily", source: "month-cache", why }); return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: false }; }
     // ৩) কাছাকাছি জায়গার cache — আনুমানিক
-    if (m && m.nearby) return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: true };
+    if (m && m.nearby) { diag({ ev: "daily", source: "nearby-month-cache", why }); return { id: cacheId, timings: m.timings, fetchedAt: m.fetchedAt, approximate: true }; }
     if (cache && cache.dateKey === dKey && cache.madhab === madhab && typeof cache.lat === "number" && near(cache.lat, lat) && near(cache.lon, lon) && cache.timings) {
+      diag({ ev: "daily", source: "nearby-daily-cache", why });
       return { ...cache, approximate: true };
     }
+    diag({ ev: "daily", source: "FAILED-no-cache", why });
     throw friendlyError();
   }
 }

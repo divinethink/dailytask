@@ -89,3 +89,19 @@ test("পুরনো এক-স্লট মাসিক cache পড়া য
   const p = peekCachedDailyTimings({ ...base, date: D(3) });
   assert.equal(p.timings.Fajr, "05:12");
 });
+
+test("ডায়াগনস্টিক লগ: ব্যর্থতা ও কোন উৎস থেকে সময় এল তা লেখা হয়; অবস্থান লেখা হয় না", async () => {
+  reset();
+  stubFetch((u) => (u.includes("/timings/") ? ok({ data: { timings: T } }) : ok(monthJson(31))));
+  await fetchDailyPrayerTimes({ ...base, date: D(10) });
+  await warmMonthCache({ ...base, date: D(10) });
+  stubFetch(() => { throw new TypeError("Failed to fetch"); });
+  await fetchDailyPrayerTimes({ ...base, date: D(11) });
+  const log = JSON.parse(store["dt_pt_diag"]);
+  const last = log[log.length - 1];
+  assert.equal(last.source, "month-cache");
+  assert.match(last.why, /Failed to fetch/);
+  assert.ok(log.some((e) => e.ev === "try" && e.ok === false && /Failed to fetch/.test(e.err)));
+  assert.ok(!store["dt_pt_diag"].includes("23.72"));
+  assert.ok(log.length <= 40);
+});

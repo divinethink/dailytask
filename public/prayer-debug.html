@@ -77,6 +77,13 @@ async function run(){
     log(k + ": " + (v === null ? "নেই" : (k.indexOf("cache") > -1 ? v.length + " অক্ষর | শুরু: " + v.slice(0,90) : v)));
   });
   log("");
+  log("== ৭. অ্যাপের নিজের লগ (সবচেয়ে গুরুত্বপূর্ণ — সমস্যার সময়কার চেষ্টাগুলো) ==");
+  try {
+    var dg = JSON.parse(localStorage.getItem("dt_pt_diag") || "[]");
+    if (!dg.length) log("(লগ খালি — নতুন অ্যাপ-সংস্করণ ডেপ্লয় না হলে বা সময়সূচি পাতা না খুললে খালি থাকে)");
+    dg.forEach(function(e){ log(JSON.stringify(e)); });
+  } catch(e) { log("লগ পড়া যায়নি: " + e.message); }
+  log("");
   log("শেষ। এখন 'কপি করুন' চাপুন।");
   document.getElementById("run").disabled = false;
 }
