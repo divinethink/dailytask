@@ -15,6 +15,8 @@ export default function PlanScreen({ uid, onClose }) {
   const [plan, setPlan] = React.useState(null);
   const [review, setReview] = React.useState(false);
   const [name, setName] = React.useState("");
+  const [adding, setAdding] = React.useState(false);
+  const [menu, setMenu] = React.useState("");
   const [q, setQ] = React.useState(0);
   const [sec, setSec] = React.useState("book");
   const [form, setForm] = React.useState(null);
@@ -65,7 +67,7 @@ export default function PlanScreen({ uid, onClose }) {
   const field = "w-full border border-slate-300 rounded-xl px-3 py-2 bg-white";
 
   if (review && plan) {
-    return <PlanReview year={year} plan={plan} sections={sections} busy={busy} msg={msg} onSave={(r) => save({ review: r })} onClose={() => setReview(false)} />;
+    return <PlanReview start={q} year={year} plan={plan} sections={sections} busy={busy} msg={msg} onSave={(r) => save({ review: r })} onClose={() => setReview(false)} />;
   }
 
   return (
@@ -73,7 +75,7 @@ export default function PlanScreen({ uid, onClose }) {
       <button type="button" onClick={onClose} className="py-2 font-bold">‹ মেনু</button>
       <div className="flex items-center justify-between">
         <h1 className="text-xl font-bold">পরিকল্পনা পাতা</h1>
-        <div className={card + " !p-1 flex items-center"}>
+        <div className={card + " !p-1 !rounded-full flex items-center"}>
           <button type="button" aria-label="আগের বছর" className="w-11 h-11" onClick={() => setYear(year - 1)}>‹</button>
           <b>{bn(year)}</b>
           <button type="button" aria-label="পরের বছর" className="w-11 h-11" onClick={() => setYear(year + 1)}>›</button>
@@ -91,8 +93,26 @@ export default function PlanScreen({ uid, onClose }) {
                 <button key={n} type="button" aria-pressed={q === n} onClick={() => setQ(n)} className="h-11 rounded-xl border border-slate-200 font-bold" style={q === n ? main : undefined}>{t}</button>
               ))}
             </div>
+            <div className="text-center text-slate-500 mt-2">{q ? "বাছাই করা ত্রৈমাসিক" : "পুরো বছর"}</div>
           </div>
-          <button type="button" className="w-full h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => setReview(true)}>ত্রৈমাসিক পর্যালোচনা</button>
+          <button type="button" className="w-full h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => setReview(true)}>{["১ম", "২য়", "৩য়", "৪র্থ"][(q || Math.floor(new Date().getMonth() / 3) + 1) - 1]} ত্রৈমাসিকের পর্যালোচনা</button>
+          <div className="flex items-center justify-between gap-2 pt-2">
+            <h2 className="text-lg font-bold">পরিকল্পনাসমূহ</h2>
+          <button type="button" className="px-5 h-11 rounded-full font-bold" style={main} onClick={() => setForm({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), section: sec, title: "", note: "", quarter: q, target: "" })}>+ লক্ষ্য যোগ করুন</button>
+          </div>
+          {form && (
+            <div className={card + " space-y-2"}>
+              <select aria-label="খাত" className={field} value={form.section} onChange={(e) => set("section", e.target.value)}>{sections.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
+              <input autoFocus aria-label="লক্ষ্য" placeholder="লক্ষ্য লিখুন" maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
+              <input aria-label="সংখ্যার লক্ষ্য" placeholder="সংখ্যার লক্ষ্য (ঐচ্ছিক), যেমন 12" type="number" inputMode="numeric" className={field} value={form.target || ""} onChange={(e) => set("target", e.target.value)} />
+              <select aria-label="ত্রৈমাসিক" className={field} value={form.quarter} onChange={(e) => set("quarter", Number(e.target.value))}>{["পুরো বছর", "১ম ত্রৈমাসিক", "২য় ত্রৈমাসিক", "৩য় ত্রৈমাসিক", "৪র্থ ত্রৈমাসিক"].map((t, n) => <option key={n} value={n}>{t}</option>)}</select>
+              <textarea aria-label="নোট" placeholder="নোট (ঐচ্ছিক)" maxLength={500} className={field} value={form.note} onChange={(e) => set("note", e.target.value)} />
+              <div className="flex gap-2">
+                <button type="button" disabled={busy || !form.title.trim()} className="flex-1 h-11 rounded-xl font-bold disabled:opacity-50" style={main} onClick={() => save({ put: form })}>সেভ করুন</button>
+                <button type="button" className="flex-1 h-11 rounded-xl border border-slate-300" onClick={() => setForm(null)}>বাতিল</button>
+              </div>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
             {sections.map(([id, name]) => {
               const l = shown.filter((i) => i.section === id);
@@ -103,34 +123,30 @@ export default function PlanScreen({ uid, onClose }) {
               );
             })}
           </div>
-          {plan.custom.length < CUSTOM_MAX && (
+          {plan.custom.length < CUSTOM_MAX && (!adding ? (
+            <button type="button" className="w-full h-12 rounded-2xl border-2 border-dashed border-slate-300 font-bold" onClick={() => setAdding(true)}>+ আরও পরিকল্পনা যুক্ত করুন</button>
+          ) : (
             <div className="flex gap-2">
               <input aria-label="নতুন খাত" placeholder="নতুন খাতের নাম" maxLength={40} className={field} value={name} onChange={(e) => setName(e.target.value)} />
               <button type="button" disabled={busy || !name.trim()} className="px-4 min-h-[44px] rounded-xl border border-slate-300 bg-white disabled:opacity-50" onClick={() => save({ section: { id: "c" + Date.now().toString(36), name } })}>যোগ</button>
             </div>
+          ))}
+          <h2 className="text-lg font-bold pt-2">{(sections.find((x) => x[0] === sec) || sections[0])[1]}</h2>
+          {sec === "book" && !items.some((i) => i.id === "ybook") && (
+            <div className={card + " flex items-center justify-between gap-3"}>
+              <div><b>বছরে বই পড়ার লক্ষ্য</b><div className="text-slate-500">সংখ্যার লক্ষ্য দেওয়া নেই</div></div>
+              <button type="button" className="px-4 h-11 rounded-full border border-slate-300 font-bold" onClick={() => setForm({ id: "ybook", section: "book", title: "বছরে বই পড়ার লক্ষ্য", note: "", quarter: 0, target: "" })}>লক্ষ্য ঠিক করুন</button>
+            </div>
           )}
           {plan.custom.some((s) => s.id === sec) && !items.some((i) => i.section === sec) && (
             <button type="button" className="py-2 text-red-600" disabled={busy} onClick={() => { save({ dropSection: sec }); setSec("book"); }}>খালি খাতটি মুছুন</button>
-          )}
-          <button type="button" className="w-full h-11 rounded-full font-bold" style={main} onClick={() => setForm({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), section: sec, title: "", note: "", quarter: q, target: "" })}>+ লক্ষ্য যোগ করুন</button>
-          {form && (
-            <div className={card + " space-y-2"}>
-              <select aria-label="খাত" className={field} value={form.section} onChange={(e) => set("section", e.target.value)}>{sections.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
-              <input aria-label="লক্ষ্য" placeholder="লক্ষ্য লিখুন" maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
-              <input aria-label="সংখ্যার লক্ষ্য" placeholder="সংখ্যার লক্ষ্য (ঐচ্ছিক), যেমন 12" type="number" inputMode="numeric" className={field} value={form.target || ""} onChange={(e) => set("target", e.target.value)} />
-              <select aria-label="ত্রৈমাসিক" className={field} value={form.quarter} onChange={(e) => set("quarter", Number(e.target.value))}>{["পুরো বছর", "১ম ত্রৈমাসিক", "২য় ত্রৈমাসিক", "৩য় ত্রৈমাসিক", "৪র্থ ত্রৈমাসিক"].map((t, n) => <option key={n} value={n}>{t}</option>)}</select>
-              <textarea aria-label="নোট" placeholder="নোট (ঐচ্ছিক)" maxLength={500} className={field} value={form.note} onChange={(e) => set("note", e.target.value)} />
-              <div className="flex gap-2">
-                <button type="button" disabled={busy || !form.title.trim()} className="flex-1 h-11 rounded-xl font-bold disabled:opacity-50" style={main} onClick={() => save({ put: form })}>সেভ করুন</button>
-                <button type="button" className="flex-1 h-11 rounded-xl border border-slate-300" onClick={() => setForm(null)}>বাতিল</button>
-              </div>
-            </div>
           )}
           {inSec.map((i) => (
             <div key={i.id} className={card}>
               <div className="flex items-start gap-3">
                 <input type="checkbox" aria-label="সম্পন্ন" className="w-6 h-6 mt-1" checked={i.done} disabled={busy || i.target > 0} onChange={() => save({ put: { ...i, done: !i.done } })} />
                 <div className="flex-1 min-w-0 break-words"><b>{i.title}</b>{i.note && <div className="text-slate-500">{i.note}</div>}</div>
+                <button type="button" aria-label="আরও অপশন" aria-expanded={menu === i.id} className="order-last w-11 h-11 rounded-full border border-slate-200" onClick={() => setMenu(menu === i.id ? "" : i.id)}>⋯</button>
                 <button type="button" aria-label="জরুরি চিহ্ন" aria-pressed={i.star} disabled={busy || (!i.star && !canStar(items, i.id))} className="w-11 h-11 text-xl disabled:opacity-30" onClick={() => save({ put: { ...i, star: !i.star } })}>{i.star ? "★" : "☆"}</button>
               </div>
               {i.target > 0 && (
@@ -140,13 +156,13 @@ export default function PlanScreen({ uid, onClose }) {
                   <button type="button" aria-label="বাড়ান" disabled={busy} className="w-11 h-11 rounded-xl border" onClick={() => save({ put: { ...i, count: i.count + 1 } })}>+</button>
                 </div>
               )}
-              <div className="flex justify-end items-center gap-4 mt-1">
+              {menu === i.id && <div className="flex justify-end items-center gap-4 mt-1">
                 <select aria-label="অবস্থা" className="mr-auto min-h-[44px] bg-white" disabled={busy} value={i.hold} onChange={(e) => save({ put: { ...i, hold: e.target.value } })}>
                   <option value="">চলমান</option><option value="paused">স্থগিত</option><option value="dropped">বাদ</option>
                 </select>
                 <button type="button" className="py-2" onClick={() => setForm(i)}>সম্পাদনা</button>
                 <button type="button" className="py-2 text-red-600" disabled={busy} onClick={() => window.confirm("লক্ষ্যটি মুছে ফেলবেন?") && save({ remove: i.id })}>মুছুন</button>
-              </div>
+              </div>}
             </div>
           ))}
           <button type="button" disabled={busy || !items.length} className="w-full h-11 rounded-full border border-slate-300 bg-white disabled:opacity-50" onClick={carry}>বাকি লক্ষ্য {bn(year + 1)} সালে নিন</button>

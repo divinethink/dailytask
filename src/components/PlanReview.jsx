@@ -5,9 +5,9 @@ const bn = (n) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮�
 const card = "bg-white rounded-2xl border border-slate-200 shadow-sm p-4";
 const MONTHS = ["জানুয়ারি – মার্চ", "এপ্রিল – জুন", "জুলাই – সেপ্টেম্বর", "অক্টোবর – ডিসেম্বর"];
 
-export default function PlanReview({ year, plan, sections, busy, msg, onSave, onClose }) {
+export default function PlanReview({ start, year, plan, sections, busy, msg, onSave, onClose }) {
   const now = new Date();
-  const [q, setQ] = React.useState(year === now.getFullYear() ? Math.floor(now.getMonth() / 3) + 1 : 1);
+  const [q, setQ] = React.useState(start || (year === now.getFullYear() ? Math.floor(now.getMonth() / 3) + 1 : 1));
   useBackLayer(true, onClose);
 
   const saved = plan.reviews["q" + q];
