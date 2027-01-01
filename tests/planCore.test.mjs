@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyOp, cleanItems, planPercent, canStar, buildReport, carryList, quarterEnded } from "../src/legacy/planCore.js";
+import { applyOp, cleanItems, planPercent, canStar, buildReport, carryList, quarterEnded, applySectionOp, planSections } from "../src/legacy/planCore.js";
 
 const a = { id: "a1", section: "book", title: "বই" };
 test("একই id দুবার দিলে একটাই থাকে, মোছা যায়", () => {
@@ -26,4 +26,13 @@ test("স্থগিত লক্ষ্য রিপোর্টের বা�
   assert.equal(carryList(l, carryList(l, [])).length, 0);
   assert.equal(quarterEnded(2027, 1, new Date(2027, 2, 31)), false);
   assert.equal(quarterEnded(2027, 1, new Date(2027, 3, 1)), true);
+});
+
+test("খাত লুকালে লক্ষ্য অন্যান্য-তে যায়; বই লুকানো যায় না", () => {
+  const p = { items: cleanItems([{ ...a, section: "amol" }]), custom: [], names: {}, hidden: [] };
+  const h = applySectionOp(p, { hide: "amol" });
+  assert.equal(h.items[0].section, "other");
+  assert.ok(!planSections(h).some((s) => s.id === "amol"));
+  assert.deepEqual(applySectionOp(p, { hide: "book" }).hidden, []);
+  assert.equal(applySectionOp(p, { rename: { id: "other", name: "বাকি" } }).names.other, "বাকি");
 });

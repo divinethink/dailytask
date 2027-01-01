@@ -57,3 +57,28 @@ export function carryList(items, next) {
   return items.filter((i) => !i.done && i.hold !== "dropped" && !there.has(i.id))
     .map((i) => ({ ...i, count: 0, done: false, star: false, hold: "", quarter: 0 }));
 }
+
+const HIDEABLE = ["amol", "study", "family"];
+export const cleanHidden = (l) => HIDEABLE.filter((id) => Array.isArray(l) && l.includes(id));
+export const cleanNames = (m) => Object.fromEntries([...HIDEABLE, "other"].filter((id) => m && text(m[id], 40)).map((id) => [id, text(m[id], 40)]));
+// kind: fixed | base (রিনেম/লুকানো) | other | custom
+export function planSections(plan) {
+  return [
+    ...PLAN_SECTIONS.filter(([id]) => !plan.hidden.includes(id)).map(([id, name]) => ({ id, name: plan.names[id] || name, kind: HIDEABLE.includes(id) ? "base" : id === "other" ? "other" : "fixed" })),
+    ...plan.custom.map((s) => ({ ...s, kind: "custom" })),
+  ];
+}
+// লুকানো বা মোছার আগে লক্ষ্য "অন্যান্য"-তে যায়
+export function applySectionOp(p, op) {
+  const move = (id) => p.items.map((i) => (i.section === id ? { ...i, section: "other" } : i));
+  if (op.rename) {
+    const { id, name } = op.rename;
+    if (!text(name, 40)) return p;
+    if (p.custom.some((s) => s.id === id)) return { ...p, custom: p.custom.map((s) => (s.id === id ? { id, name: text(name, 40) } : s)) };
+    return { ...p, names: cleanNames({ ...p.names, [id]: name }) };
+  }
+  if (op.hide && HIDEABLE.includes(op.hide)) return { ...p, items: move(op.hide), hidden: cleanHidden([...p.hidden, op.hide]) };
+  if (op.restore) return { ...p, hidden: p.hidden.filter((id) => id !== op.restore) };
+  if (op.dropSection) return { ...p, items: move(op.dropSection), custom: p.custom.filter((s) => s.id !== op.dropSection) };
+  return p;
+}

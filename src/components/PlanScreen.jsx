@@ -1,25 +1,44 @@
-import { PLAN_SECTIONS, planPercent, canStar, CUSTOM_MAX } from "../legacy/planCore.js";
+import { planPercent, planSections, canStar, quarterEnded, CUSTOM_MAX } from "../legacy/planCore.js";
 import { loadPlan, savePlanOp, carryForward } from "../legacy/planData.js";
 import PlanReview from "./PlanReview.jsx";
 import { useBackLayer } from "../legacy/backNav.js";
 
 const bn = (n) => String(n).replace(/\d/g, (d) => "০১২৩৪৫৬৭৮৯"[d]);
-const card = "bg-white rounded-2xl border border-slate-200 shadow-sm p-4";
+const ORD = ["১ম", "২য়", "৩য়", "৪র্থ"];
+const box = "bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden";
+const field = "w-full border border-slate-300 rounded-2xl px-4 py-3 bg-white";
+const round = "w-11 h-11 shrink-0 rounded-full border border-slate-200 flex items-center justify-center";
 const main = { background: "var(--theme-primary)", color: "#fff" };
-const Bar = ({ p }) => (
-  <div className="h-2 rounded-full bg-slate-200 mt-2"><div className="h-2 rounded-full" style={{ width: p + "%", background: "var(--theme-primary)" }} /></div>
+const soft = { background: "var(--theme-soft, #E8F0EE)", color: "var(--theme-primary)" };
+const ICONS = {
+  book: "M5 4h14v16H7a2 2 0 0 1 0-4h12", quran: "M12 6c-2-2-6-2-9-1v14c3-1 7-1 9 1 2-2 6-2 9-1V5c-3-1-7-1-9 1zm0 0v14",
+  amol: "M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6-5.3-3-5.3 3 1.1-6L3.400 9.400l6-.8z", study: "M2 9l10-5 10 5-10 5zm4 2v5c3 3 9 3 12 0v-5",
+  family: "M3 11l9-7 9 7M5 10v10h14V10", other: "M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z",
+};
+const Icon = ({ id }) => (
+  <span className="w-11 h-11 shrink-0 rounded-2xl flex items-center justify-center" style={soft}>
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICONS[id] || ICONS.other} /></svg>
+  </span>
 );
+
+function Sheet({ onClose, children }) {
+  useBackLayer(true, onClose);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end" style={{ background: "rgba(0,0,0,.4)" }} onClick={onClose}>
+      <div role="dialog" aria-modal="true" className="w-full max-h-[85vh] overflow-y-auto bg-white rounded-t-3xl p-4 pb-8 space-y-3" onClick={(e) => e.stopPropagation()}>{children}</div>
+    </div>
+  );
+}
 
 export default function PlanScreen({ uid, onClose }) {
   const [year, setYear] = React.useState(new Date().getFullYear());
   const [plan, setPlan] = React.useState(null);
-  const [review, setReview] = React.useState(false);
-  const [name, setName] = React.useState("");
-  const [adding, setAdding] = React.useState(false);
-  const [menu, setMenu] = React.useState("");
   const [q, setQ] = React.useState(0);
-  const [sec, setSec] = React.useState("book");
   const [form, setForm] = React.useState(null);
+  const [edit, setEdit] = React.useState(null);
+  const [more, setMore] = React.useState(false);
+  const [view, setView] = React.useState({});
+  const [review, setReview] = React.useState(null);
   const [msg, setMsg] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const current = React.useRef(year);
@@ -28,145 +47,154 @@ export default function PlanScreen({ uid, onClose }) {
 
   React.useEffect(() => {
     let alive = true;
-    setPlan(null); setSec("book"); setMsg(""); setForm(null);
-    loadPlan(uid, year).then((data) => alive && setPlan(data))
+    setPlan(null); setMsg(""); setForm(null); setEdit(null); setView({});
+    loadPlan(uid, year).then((d) => alive && setPlan(d))
       .catch(() => alive && setMsg("পরিকল্পনা আনা যায়নি। ইন্টারনেট দেখে আবার খুলুন।"));
     return () => { alive = false; };
   }, [uid, year]);
 
-  async function save(op) {
+  async function run(job, done) {
+    setBusy(true); setMsg("");
+    try { done(await job()); } catch (e) { setMsg("সেভ হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।"); }
+    setBusy(false);
+  }
+  const save = (op) => {
     const y = year;
-    setBusy(true); setMsg("");
-    try {
-      const data = await savePlanOp(uid, y, op);
-      if (current.current === y) { setPlan(data); if (op.put) setForm(null); if (op.section) setName(""); }
-    } catch (e) {
-      setMsg("সেভ হয়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
-    }
-    setBusy(false);
+    run(() => savePlanOp(uid, y, op), (d) => {
+      if (current.current !== y) return;
+      setPlan(d);
+      if (!op.put || form) setForm(null);
+      setEdit(null);
+    });
+  };
+  const carry = () => window.confirm(`অসম্পূর্ণ লক্ষ্যগুলো ${bn(year + 1)} সালে নেবেন?`) &&
+    run(() => carryForward(uid, year), (n) => setMsg(n ? `${bn(n)}টি লক্ষ্য ${bn(year + 1)} সালে যোগ হয়েছে।` : "নেওয়ার মতো নতুন কোনো লক্ষ্য নেই।"));
+
+  const sections = plan ? planSections(plan) : [];
+  if (review !== null && plan) {
+    return <PlanReview start={review} year={year} plan={plan} sections={sections.map((s) => [s.id, s.name])} busy={busy} msg={msg} onSave={(r) => save({ review: r })} onClose={() => setReview(null)} />;
   }
 
-  async function carry() {
-    if (!window.confirm(`অসম্পূর্ণ লক্ষ্যগুলো ${bn(year + 1)} সালে নেবেন?`)) return;
-    setBusy(true); setMsg("");
-    try {
-      const n = await carryForward(uid, year);
-      setMsg(n ? `${bn(n)}টি লক্ষ্য ${bn(year + 1)} সালে যোগ হয়েছে।` : "নেওয়ার মতো নতুন কোনো লক্ষ্য নেই।");
-    } catch (e) {
-      setMsg("আনা যায়নি। ইন্টারনেট দেখে আবার চেষ্টা করুন।");
-    }
-    setBusy(false);
-  }
-
-  const items = plan && plan.items;
-  const sections = plan ? [...PLAN_SECTIONS, ...plan.custom.map((s) => [s.id, s.name])] : PLAN_SECTIONS;
-  const shown = (items || []).filter((i) => !q || i.quarter === q);
-  const inSec = shown.filter((i) => i.section === sec).sort((a, b) => b.star - a.star);
+  const items = plan ? plan.items : [];
+  const shown = items.filter((i) => (!q || i.quarter === q) && !i.hold);
   const pct = planPercent(shown);
+  const ended = [4, 3, 2, 1].find((n) => quarterEnded(year, n));
+  const open = (f, extra) => { setMsg(""); setMore(!!extra); setForm(f); };
+  const add = (section, x) => open({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), section, title: "", note: "", quarter: q, target: "", ...x });
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
-  const field = "w-full border border-slate-300 rounded-xl px-3 py-2 bg-white";
-
-  if (review && plan) {
-    return <PlanReview start={q} year={year} plan={plan} sections={sections} busy={busy} msg={msg} onSave={(r) => save({ review: r })} onClose={() => setReview(false)} />;
-  }
+  const alertBox = msg && <div role="alert" className="rounded-2xl bg-amber-50 border border-amber-300 p-3">{msg}</div>;
 
   return (
-    <div className="min-h-screen pb-24 px-3 pt-3 space-y-3 text-sm text-slate-800" style={{ background: "var(--theme-page, #F4F7F1)" }}>
-      <button type="button" onClick={onClose} className="py-2 font-bold">‹ মেনু</button>
+    <div className="min-h-screen pb-28 px-4 pt-3 space-y-4 text-sm text-slate-800" style={{ background: "var(--theme-page, #F6F7F5)" }}>
+      <button type="button" onClick={onClose} className="py-2 font-bold" style={{ color: "var(--theme-primary)" }}>‹ মেনু</button>
       <div className="flex items-center justify-between">
-        <h1 className="text-xl font-bold">পরিকল্পনা পাতা</h1>
-        <div className={card + " !p-1 !rounded-full flex items-center"}>
+        <h1 className="text-2xl font-bold">পরিকল্পনা পাতা</h1>
+        <div className="flex items-center bg-white rounded-full border border-slate-200">
           <button type="button" aria-label="আগের বছর" className="w-11 h-11" onClick={() => setYear(year - 1)}>‹</button>
           <b>{bn(year)}</b>
           <button type="button" aria-label="পরের বছর" className="w-11 h-11" onClick={() => setYear(year + 1)}>›</button>
         </div>
       </div>
-      {msg && <div role="alert" className="rounded-xl bg-amber-50 border border-amber-300 p-3">{msg}</div>}
-      {!items ? (!msg && <div className={card}>আনা হচ্ছে…</div>) : (
+      {alertBox}
+      {!plan ? (!msg && <div className={box + " p-4"}>আনা হচ্ছে…</div>) : (
         <>
-          <div className={card}>
-            <div className="flex justify-between font-bold"><span>{q ? "ত্রৈমাসিকের" : "বছরের"} অগ্রগতি</span><span className="text-2xl">{bn(pct)}%</span></div>
-            <div className="text-slate-500">{bn(shown.filter((i) => !i.hold).length)}টি লক্ষ্যের {bn(shown.filter((i) => i.done && !i.hold).length)}টি সম্পন্ন</div>
-            <Bar p={pct} />
-            <div className="grid grid-cols-5 gap-2 mt-3">
-              {["মোট", "১ম", "২য়", "৩য়", "৪র্থ"].map((t, n) => (
-                <button key={n} type="button" aria-pressed={q === n} onClick={() => setQ(n)} className="h-11 rounded-xl border border-slate-200 font-bold" style={q === n ? main : undefined}>{t}</button>
+          <div className="rounded-3xl p-5 shadow-md" style={main}>
+            <div className="flex justify-between items-start">
+              <div><b className="text-base">{q ? ORD[q - 1] + " ত্রৈমাসিকের" : "বছরের"} অগ্রগতি</b><div className="opacity-80">{bn(shown.length)}টি লক্ষ্যের {bn(shown.filter((i) => i.done).length)}টি সম্পন্ন</div></div>
+              <span className="text-4xl font-bold">{bn(pct)}%</span>
+            </div>
+            <div className="h-2 rounded-full mt-3" style={{ background: "rgba(255,255,255,.25)" }}><div className="h-2 rounded-full" style={{ width: pct + "%", background: "var(--color-accent, #C89B3C)" }} /></div>
+            <div className="flex mt-4 p-1 rounded-full" style={{ background: "rgba(255,255,255,.15)" }}>
+              {["মোট", ...ORD].map((t, n) => (
+                <button key={n} type="button" aria-pressed={q === n} onClick={() => setQ(n)} className="flex-1 h-11 rounded-full font-bold" style={q === n ? { background: "#fff", color: "var(--theme-primary)" } : undefined}>{t}</button>
               ))}
             </div>
-            <div className="text-center text-slate-500 mt-2">{q ? "বাছাই করা ত্রৈমাসিক" : "পুরো বছর"}</div>
           </div>
-          <button type="button" className="w-full h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => setReview(true)}>{["১ম", "২য়", "৩য়", "৪র্থ"][(q || Math.floor(new Date().getMonth() / 3) + 1) - 1]} ত্রৈমাসিকের পর্যালোচনা</button>
-          <div className="flex items-center justify-between gap-2 pt-2">
-            <h2 className="text-lg font-bold">পরিকল্পনাসমূহ</h2>
-          <button type="button" className="px-5 h-11 rounded-full font-bold" style={main} onClick={() => setForm({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), section: sec, title: "", note: "", quarter: q, target: "" })}>+ লক্ষ্য যোগ করুন</button>
-          </div>
-          {form && (
-            <div className={card + " space-y-2"}>
-              <select aria-label="খাত" className={field} value={form.section} onChange={(e) => set("section", e.target.value)}>{sections.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select>
-              <input autoFocus aria-label="লক্ষ্য" placeholder="লক্ষ্য লিখুন" maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
-              <input aria-label="সংখ্যার লক্ষ্য" placeholder="সংখ্যার লক্ষ্য (ঐচ্ছিক), যেমন 12" type="number" inputMode="numeric" className={field} value={form.target || ""} onChange={(e) => set("target", e.target.value)} />
-              <select aria-label="ত্রৈমাসিক" className={field} value={form.quarter} onChange={(e) => set("quarter", Number(e.target.value))}>{["পুরো বছর", "১ম ত্রৈমাসিক", "২য় ত্রৈমাসিক", "৩য় ত্রৈমাসিক", "৪র্থ ত্রৈমাসিক"].map((t, n) => <option key={n} value={n}>{t}</option>)}</select>
-              <textarea aria-label="নোট" placeholder="নোট (ঐচ্ছিক)" maxLength={500} className={field} value={form.note} onChange={(e) => set("note", e.target.value)} />
-              <div className="flex gap-2">
-                <button type="button" disabled={busy || !form.title.trim()} className="flex-1 h-11 rounded-xl font-bold disabled:opacity-50" style={main} onClick={() => save({ put: form })}>সেভ করুন</button>
-                <button type="button" className="flex-1 h-11 rounded-xl border border-slate-300" onClick={() => setForm(null)}>বাতিল</button>
-              </div>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-2">
-            {sections.map(([id, name]) => {
-              const l = shown.filter((i) => i.section === id);
-              return (
-                <button key={id} type="button" aria-pressed={sec === id} onClick={() => setSec(id)} className={card + " text-left"} style={sec === id ? { borderColor: "var(--theme-primary)", borderWidth: 2 } : undefined}>
-                  <b>{name}</b><div className="text-slate-500">{l.length ? `${bn(l.filter((i) => i.done).length)} / ${bn(l.length)} সম্পন্ন` : "লক্ষ্য নেই"}</div>
-                </button>
-              );
-            })}
-          </div>
-          {plan.custom.length < CUSTOM_MAX && (!adding ? (
-            <button type="button" className="w-full h-12 rounded-2xl border-2 border-dashed border-slate-300 font-bold" onClick={() => setAdding(true)}>+ আরও পরিকল্পনা যুক্ত করুন</button>
-          ) : (
-            <div className="flex gap-2">
-              <input aria-label="নতুন খাত" placeholder="নতুন খাতের নাম" maxLength={40} className={field} value={name} onChange={(e) => setName(e.target.value)} />
-              <button type="button" disabled={busy || !name.trim()} className="px-4 min-h-[44px] rounded-xl border border-slate-300 bg-white disabled:opacity-50" onClick={() => save({ section: { id: "c" + Date.now().toString(36), name } })}>যোগ</button>
-            </div>
-          ))}
-          <h2 className="text-lg font-bold pt-2">{(sections.find((x) => x[0] === sec) || sections[0])[1]}</h2>
-          {sec === "book" && !items.some((i) => i.id === "ybook") && (
-            <div className={card + " flex items-center justify-between gap-3"}>
-              <div><b>বছরে বই পড়ার লক্ষ্য</b><div className="text-slate-500">সংখ্যার লক্ষ্য দেওয়া নেই</div></div>
-              <button type="button" className="px-4 h-11 rounded-full border border-slate-300 font-bold" onClick={() => setForm({ id: "ybook", section: "book", title: "বছরে বই পড়ার লক্ষ্য", note: "", quarter: 0, target: "" })}>লক্ষ্য ঠিক করুন</button>
-            </div>
-          )}
-          {plan.custom.some((s) => s.id === sec) && !items.some((i) => i.section === sec) && (
-            <button type="button" className="py-2 text-red-600" disabled={busy} onClick={() => { save({ dropSection: sec }); setSec("book"); }}>খালি খাতটি মুছুন</button>
-          )}
-          {inSec.map((i) => (
-            <div key={i.id} className={card}>
-              <div className="flex items-start gap-3">
-                <input type="checkbox" aria-label="সম্পন্ন" className="w-6 h-6 mt-1" checked={i.done} disabled={busy || i.target > 0} onChange={() => save({ put: { ...i, done: !i.done } })} />
-                <div className="flex-1 min-w-0 break-words"><b>{i.title}</b>{i.note && <div className="text-slate-500">{i.note}</div>}</div>
-                <button type="button" aria-label="আরও অপশন" aria-expanded={menu === i.id} className="order-last w-11 h-11 rounded-full border border-slate-200" onClick={() => setMenu(menu === i.id ? "" : i.id)}>⋯</button>
-                <button type="button" aria-label="জরুরি চিহ্ন" aria-pressed={i.star} disabled={busy || (!i.star && !canStar(items, i.id))} className="w-11 h-11 text-xl disabled:opacity-30" onClick={() => save({ put: { ...i, star: !i.star } })}>{i.star ? "★" : "☆"}</button>
-              </div>
-              {i.target > 0 && (
-                <div className="flex items-center gap-3 mt-2">
-                  <button type="button" aria-label="কমান" disabled={busy || !i.count} className="w-11 h-11 rounded-xl border" onClick={() => save({ put: { ...i, count: i.count - 1 } })}>−</button>
-                  <b>{bn(i.count)} / {bn(i.target)}</b>
-                  <button type="button" aria-label="বাড়ান" disabled={busy} className="w-11 h-11 rounded-xl border" onClick={() => save({ put: { ...i, count: i.count + 1 } })}>+</button>
+          {ended && <button type="button" className="w-full h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => setReview(ended)}>{ORD[ended - 1]} ত্রৈমাসিকের পর্যালোচনা</button>}
+          <h2 className="text-lg font-bold">খাতসমূহ</h2>
+          {sections.map((s) => {
+            const yid = s.kind === "fixed" ? "y" + s.id : "";
+            const yearItem = items.find((i) => i.id === yid && i.target > 0);
+            const all = items.filter((i) => i.section === s.id && (!q || i.quarter === q) && i !== yearItem);
+            const counted = shown.filter((i) => i.section === s.id);
+            const v = view[s.id];
+            const list = v === "all" ? all : all.filter((i) => !i.done && !i.hold).sort((a, b) => b.star - a.star).slice(0, 3);
+            const label = s.id === "book" ? "বছরে বই পড়ার লক্ষ্য" : "বছরে কুরআন খতমের লক্ষ্য";
+            return (
+              <section key={s.id} className={box}>
+                <div className="flex items-center gap-3 p-3">
+                  <Icon id={s.id} />
+                  <button type="button" aria-expanded={v !== "shut"} className="flex-1 min-w-0 text-left min-h-[44px]" onClick={() => setView({ ...view, [s.id]: v === "shut" ? "" : "shut" })}>
+                    <b className="text-base">{s.name} <span className="text-slate-400">{v === "shut" ? "▸" : "▾"}</span></b>
+                    <div className="text-slate-500">{counted.length ? `${bn(counted.filter((i) => i.done).length)} / ${bn(counted.length)} সম্পন্ন` : "লক্ষ্য নেই"}</div>
+                  </button>
+                  {s.kind !== "fixed" && <button type="button" aria-label={s.name + " খাতের অপশন"} className="w-9 h-11 text-slate-500" onClick={() => { setMsg(""); setEdit(s); }}>⋯</button>}
+                  <button type="button" aria-label={s.name + " খাতে লক্ষ্য যোগ"} className={round + " text-xl"} style={soft} onClick={() => add(s.id)}>+</button>
                 </div>
-              )}
-              {menu === i.id && <div className="flex justify-end items-center gap-4 mt-1">
-                <select aria-label="অবস্থা" className="mr-auto min-h-[44px] bg-white" disabled={busy} value={i.hold} onChange={(e) => save({ put: { ...i, hold: e.target.value } })}>
-                  <option value="">চলমান</option><option value="paused">স্থগিত</option><option value="dropped">বাদ</option>
-                </select>
-                <button type="button" className="py-2" onClick={() => setForm(i)}>সম্পাদনা</button>
-                <button type="button" className="py-2 text-red-600" disabled={busy} onClick={() => window.confirm("লক্ষ্যটি মুছে ফেলবেন?") && save({ remove: i.id })}>মুছুন</button>
-              </div>}
-            </div>
-          ))}
-          <button type="button" disabled={busy || !items.length} className="w-full h-11 rounded-full border border-slate-300 bg-white disabled:opacity-50" onClick={carry}>বাকি লক্ষ্য {bn(year + 1)} সালে নিন</button>
+                {v !== "shut" && yid && !q && (
+                  <div className="flex items-center gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50">
+                    <div className="flex-1"><b>{label}</b><div className="text-slate-500">{yearItem ? `${bn(yearItem.target)}টির মধ্যে ${bn(yearItem.count)}টি হয়েছে` : "সংখ্যার লক্ষ্য দেওয়া নেই"}</div></div>
+                    {yearItem && <button type="button" aria-label="এক বাড়ান" disabled={busy} className={round + " bg-white"} onClick={() => save({ put: { ...yearItem, count: yearItem.count + 1 } })}>+১</button>}
+                    <button type="button" className="px-4 h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => (yearItem ? open(yearItem, true) : add(s.id, { ...items.find((i) => i.id === yid), id: yid, title: label, quarter: 0 }), setMore(true))}>{yearItem ? "বদলান" : "ঠিক করুন"}</button>
+                  </div>
+                )}
+                {v !== "shut" && list.map((i) => (
+                  <div key={i.id} className="flex items-center gap-2 px-3 py-2 border-t border-slate-200">
+                    <button type="button" role="checkbox" aria-checked={i.done} aria-label="সম্পন্ন" disabled={busy || i.target > 0} className="w-11 h-11 shrink-0 flex items-center justify-center" onClick={() => save({ put: { ...i, done: !i.done } })}>
+                      <span className="w-6 h-6 rounded-full border-2 flex items-center justify-center text-xs" style={i.done ? main : { borderColor: "var(--theme-primary)" }}>{i.done ? "✓" : ""}</span>
+                    </button>
+                    <button type="button" className="flex-1 min-w-0 text-left break-words min-h-[44px]" onClick={() => open(i)}>
+                      <b style={{ opacity: i.done || i.hold ? 0.55 : 1 }}>{i.star ? "★ " : ""}{i.title}</b>
+                      <div className="text-slate-500">{i.hold ? (i.hold === "paused" ? "স্থগিত" : "বাদ") : i.done ? "সম্পন্ন" : i.target ? `${bn(i.count)} / ${bn(i.target)}` : "বাকি"}</div>
+                    </button>
+                    {i.target > 0 && <button type="button" aria-label="এক বাড়ান" disabled={busy} className={round} onClick={() => save({ put: { ...i, count: i.count + 1 } })}>+১</button>}
+                  </div>
+                ))}
+                {v !== "shut" && (v === "all" || all.length > list.length) && (
+                  <button type="button" className="w-full h-11 border-t border-slate-200 font-bold" style={{ color: "var(--theme-primary)" }} onClick={() => setView({ ...view, [s.id]: v === "all" ? "" : "all" })}>{v === "all" ? "কম দেখুন" : `সব দেখুন (${bn(all.length)})`}</button>
+                )}
+              </section>
+            );
+          })}
+          {plan.custom.length < CUSTOM_MAX && <button type="button" className="w-full h-14 rounded-3xl border-2 border-dashed border-slate-300 font-bold" style={{ color: "var(--theme-primary)" }} onClick={() => setEdit({ id: "c" + Date.now().toString(36), name: "", kind: "new" })}>+ নতুন খাত যোগ করুন</button>}
+          {plan.hidden.map((id) => <button key={id} type="button" className="mr-2 px-4 h-11 rounded-full border border-slate-300 bg-white" onClick={() => save({ restore: id })}>{{ amol: "আমল", study: "শিক্ষা ও অর্জন", family: "পরিবার" }[id]} ফিরিয়ে আনুন</button>)}
+          <div className="flex justify-center gap-6 font-bold underline" style={{ color: "var(--theme-primary)" }}>
+            <button type="button" className="h-11" onClick={() => setReview(0)}>বছর ফিরে দেখা</button>
+            {items.length > 0 && <button type="button" disabled={busy} className="h-11" onClick={carry}>বাকি লক্ষ্য {bn(year + 1)}-এ নিন</button>}
+          </div>
         </>
+      )}
+
+      {form && (
+        <Sheet onClose={() => setForm(null)}>
+          {alertBox}
+          <b className="text-base">{items.some((i) => i.id === form.id) ? "লক্ষ্য সম্পাদনা" : "নতুন লক্ষ্য"}</b>
+          <input autoFocus aria-label="লক্ষ্য" placeholder="লক্ষ্য লিখুন" maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
+          {!more ? <button type="button" className="h-11 font-bold" onClick={() => setMore(true)}>আরও ▾</button> : (
+            <>
+              <input aria-label="সংখ্যার লক্ষ্য" placeholder="সংখ্যার লক্ষ্য, যেমন 12" type="number" inputMode="numeric" className={field} value={form.target || ""} onChange={(e) => set("target", e.target.value)} />
+              {form.target > 0 && <input aria-label="হয়েছে কয়টি" placeholder="হয়েছে কয়টি" type="number" inputMode="numeric" className={field} value={form.count || ""} onChange={(e) => set("count", e.target.value)} />}
+              <select aria-label="ত্রৈমাসিক" className={field} value={form.quarter} onChange={(e) => set("quarter", Number(e.target.value))}>{["পুরো বছর", ...ORD.map((o) => o + " ত্রৈমাসিক")].map((t, n) => <option key={n} value={n}>{t}</option>)}</select>
+              <select aria-label="অবস্থা" className={field} value={form.hold || ""} onChange={(e) => set("hold", e.target.value)}><option value="">চলমান</option><option value="paused">স্থগিত</option><option value="dropped">বাদ</option></select>
+              <textarea aria-label="নোট" placeholder="নোট" maxLength={500} className={field} value={form.note} onChange={(e) => set("note", e.target.value)} />
+              <label className="flex items-center gap-2 h-11"><input type="checkbox" checked={!!form.star} disabled={!form.star && !canStar(items, form.id)} onChange={(e) => set("star", e.target.checked)} />★ বেশি জরুরি (সর্বোচ্চ ৩টি)</label>
+            </>
+          )}
+          <button type="button" disabled={busy || !form.title.trim()} className="w-full h-12 rounded-2xl font-bold disabled:opacity-50" style={main} onClick={() => save({ put: form })}>সেভ করুন</button>
+          {items.some((i) => i.id === form.id) && <button type="button" disabled={busy} className="w-full h-11 text-red-600" onClick={() => window.confirm("লক্ষ্যটি মুছে ফেলবেন?") && save({ remove: form.id })}>মুছুন</button>}
+        </Sheet>
+      )}
+
+      {edit && (
+        <Sheet onClose={() => setEdit(null)}>
+          {alertBox}
+          <b className="text-base">{edit.kind === "new" ? "নতুন খাত" : "খাত সম্পাদনা"}</b>
+          <input autoFocus aria-label="খাতের নাম" placeholder="খাতের নাম" maxLength={40} className={field} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+          <button type="button" disabled={busy || !edit.name.trim()} className="w-full h-12 rounded-2xl font-bold disabled:opacity-50" style={main} onClick={() => save(edit.kind === "new" ? { section: { id: edit.id, name: edit.name } } : { rename: { id: edit.id, name: edit.name } })}>সেভ করুন</button>
+          {(edit.kind === "base" || edit.kind === "custom") && (
+            <button type="button" disabled={busy} className="w-full h-11 text-red-600" onClick={() => window.confirm("এই খাতের লক্ষ্যগুলো “অন্যান্য”-তে যাবে। এগিয়ে যাবেন?") && save(edit.kind === "base" ? { hide: edit.id } : { dropSection: edit.id })}>{edit.kind === "base" ? "খাতটি লুকান" : "খাতটি মুছুন"}</button>
+          )}
+        </Sheet>
       )}
     </div>
   );

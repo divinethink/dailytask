@@ -32,4 +32,5 @@ test("ভুল বছর, বাড়তি ফিল্ড ও সীমা�
   await assertFails(setDoc(ref(me), { ...good, x: 1 }));
   await assertFails(setDoc(ref(me), { ...good, items: Array(201).fill(0) }));
   await assertFails(setDoc(ref(me), { ...good, custom: Array(13).fill(0) }));
+  await assertFails(setDoc(ref(me), { ...good, hiddenSections: ["a", "b", "c", "d"] }));
 });

@@ -159,10 +159,14 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == uid;
       allow create, update: if request.auth != null && request.auth.uid == uid
         && year.matches('20[0-9]{2}')
-        && request.resource.data.keys().hasOnly(['v', 'items', 'custom', 'reviews', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['v', 'items', 'custom', 'reviews', 'updatedAt', 'sectionNames', 'hiddenSections'])
         && request.resource.data.v == 1
         && request.resource.data.items is list
         && request.resource.data.items.size() <= 200
+        && (!('sectionNames' in request.resource.data)
+          || (request.resource.data.sectionNames is map && request.resource.data.sectionNames.size() <= 4))
+        && (!('hiddenSections' in request.resource.data)
+          || (request.resource.data.hiddenSections is list && request.resource.data.hiddenSections.size() <= 3))
         && (!('custom' in request.resource.data)
           || (request.resource.data.custom is list && request.resource.data.custom.size() <= 12))
         && (!('reviews' in request.resource.data) || request.resource.data.reviews is map)
