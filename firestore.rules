@@ -154,6 +154,21 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
+    // --- পরিকল্পনা পাতা (ব্যক্তিগত): users/{uid}/plans/{year} ---
+    match /users/{uid}/plans/{year} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && year.matches('20[0-9]{2}')
+        && request.resource.data.keys().hasOnly(['v', 'items', 'custom', 'reviews', 'updatedAt'])
+        && request.resource.data.v == 1
+        && request.resource.data.items is list
+        && request.resource.data.items.size() <= 200
+        && (!('custom' in request.resource.data)
+          || (request.resource.data.custom is list && request.resource.data.custom.size() <= 12))
+        && (!('reviews' in request.resource.data) || request.resource.data.reviews is map)
+        && request.resource.data.updatedAt is number;
+    }
+
     // --- রিডিং-মোডের হাইলাইট/আন্ডারলাইন (ব্যক্তিগত): users/{uid}/readerMarks/{key} ---
     // শুধু নিজ uid। Rules-এ list-iteration নেই, তাই প্রতিটা মার্কের ভেতরটা client sanitize করে
     // (readerCore.sanitizeMarks); Rules শুধু ফিল্ড-সীমা ও তালিকার আকার (≤৩০০) বাঁধে।

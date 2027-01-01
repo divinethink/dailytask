@@ -11,6 +11,7 @@
 import { BookIcon, CalIcon, ChevronRight, ClockIcon, CopyIcon, DownloadIcon, EditIcon, HomeIcon, MenuIcon, MessageSquare, ShareIcon, UploadIcon, GoogleGIcon } from "./icons.jsx";
 import { MemberListSection } from "./MemberListSection.jsx";
 import { NotificationSettingsCard } from "./NotificationSettingsCard.jsx";
+import { lazyRetry } from "../legacy/lazyRetry.js";
 import { isCreatorAuth } from "../legacy/familyIdentity.js";
 import { fetchSection, saveRichtext } from "../legacy/editableContent.js";
 
@@ -21,6 +22,8 @@ import { fetchSection, saveRichtext } from "../legacy/editableContent.js";
 const h = React.createElement;
 const CARD = "bg-white rounded-2xl shadow-sm border overflow-hidden";
 const CARD_STYLE = { borderColor: "var(--theme-line, #E2E8F0)" };
+const PlanScreen = lazyRetry(() => import("./PlanScreen.jsx"));
+
 function SectionLabel({ children }) {
   return h("div", { className: "px-2 pt-1 text-[11px] font-bold tracking-wider text-slate-500" }, children);
 }
@@ -198,7 +201,14 @@ export function MenuPage({
   onOpenTazkirah,
   onOpenPopupMessages,
   themeColorPickerEl
-}) {  return h(
+}) {
+  const [showPlan, setShowPlan] = React.useState(false);
+  const uid = auth && auth.currentUser && auth.currentUser.uid;
+  if (showPlan && uid && !isGuestMode) {
+    return h(React.Suspense, { fallback: h("div", { className: "p-6" }, "আনা হচ্ছে…") },
+      h(PlanScreen, { uid, onClose: () => setShowPlan(false) }));
+  }
+  return h(
     "div",
     { className: "min-h-screen pb-24", style: { background: "var(--theme-page, #F4F7F1)" } },
     h(
@@ -240,6 +250,11 @@ export function MenuPage({
       : h(
           "div",
           { className: "px-3 pt-2.5 space-y-2 text-sm text-slate-800" },
+          h(
+            "div",
+            { className: CARD + " overflow-hidden", style: CARD_STYLE },
+            h(MenuRow, { icon: h(BookIcon, { size: 18 }), title: "পরিকল্পনা পাতা", hint: "বছরের লক্ষ্য ও অগ্রগতি", onClick: () => setShowPlan(true), showDivider: false })
+          ),
           // ১) ফ্যামিলি ইউজারনেম
           h(
             "div",
