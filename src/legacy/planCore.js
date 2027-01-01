@@ -7,10 +7,15 @@ const text = (v, n) => (typeof v === "string" ? v.trim().slice(0, n) : "");
 export function cleanItem(x) {
   if (!x || !/^[a-z0-9]{1,40}$/.test(x.id) || !(PLAN_SECTIONS.some((s) => s[0] === x.section) || /^c[a-z0-9]{1,39}$/.test(x.section)) || !text(x.title, 150)) return null;
   const target = int(x.target, 9999), count = int(x.count, 9999);
-  return { id: x.id, section: x.section, title: text(x.title, 150), note: text(x.note, 500), quarter: int(x.quarter, 4),
+  return { id: x.id, section: x.section, title: text(x.title, 150), note: text(x.note, 500), ...(text(x.author, 80) && { author: text(x.author, 80) }), quarter: int(x.quarter, 4),
     star: x.star === true, hold: x.hold === "paused" || x.hold === "dropped" ? x.hold : "", target, count, done: target ? count >= target : x.done === true };
 }
-export const cleanItems = (list) => (Array.isArray(list) ? list.map(cleanItem).filter(Boolean).slice(0, ITEMS_MAX) : []);
+// বছরের বইয়ের লক্ষ্যে টিক দেওয়া বই গোনা হয়
+export function withBookCount(items) {
+  const n = items.filter((i) => i.section === "book" && i.id !== "ybook" && i.done && i.hold !== "dropped").length;
+  return items.map((i) => (i.id === "ybook" && i.target ? { ...i, count: n, done: n >= i.target } : i));
+}
+export const cleanItems = (list) => withBookCount(Array.isArray(list) ? list.map(cleanItem).filter(Boolean).slice(0, ITEMS_MAX) : []);
 
 // সব লক্ষ্যের ওজন সমান; গোনার কিছু না থাকলে ০
 export function planPercent(items) {
@@ -23,12 +28,12 @@ export const canStar = (items, id) => items.filter((i) => i.star && i.hold !== "
 
 // op: {put: item} | {remove: id}; একই id আবার দিলে duplicate হয় না
 export function applyOp(items, op) {
-  if (op.remove) return items.filter((i) => i.id !== op.remove);
+  if (op.remove) return withBookCount(items.filter((i) => i.id !== op.remove));
   const item = cleanItem(op.put);
   if (!item) throw new Error("invalid");
-  if (items.some((i) => i.id === item.id)) return items.map((i) => (i.id === item.id ? item : i));
+  if (items.some((i) => i.id === item.id)) return withBookCount(items.map((i) => (i.id === item.id ? item : i)));
   if (items.length >= ITEMS_MAX) throw new Error("full");
-  return [...items, item];
+  return withBookCount([...items, item]);
 }
 
 export const cleanCustom = (list) => (Array.isArray(list) ? list : [])

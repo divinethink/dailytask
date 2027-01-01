@@ -133,8 +133,8 @@ export default function PlanScreen({ uid, onClose }) {
                 </div>
                 {v !== "shut" && yid && !q && (
                   <div className="flex items-center gap-2 px-4 py-3 border-t border-slate-200 bg-slate-50">
-                    <div className="flex-1"><b>{label}</b><div className="text-slate-500">{yearItem ? `${bn(yearItem.target)}টির মধ্যে ${bn(yearItem.count)}টি হয়েছে` : "সংখ্যার লক্ষ্য দেওয়া নেই"}</div></div>
-                    {yearItem && <button type="button" aria-label="এক বাড়ান" disabled={busy} className={round + " bg-white"} onClick={() => save({ put: { ...yearItem, count: yearItem.count + 1 } })}>+১</button>}
+                    <div className="flex-1"><b>{label}</b><div className="text-slate-500">{!yearItem ? "সংখ্যার লক্ষ্য দেওয়া নেই" : s.id === "book" ? `${bn(yearItem.target)}টির মধ্যে ${bn(yearItem.count)}টি পড়া হয়েছে · ${bn(items.filter((i) => i.section === "book" && i.id !== "ybook" && i.hold !== "dropped").length)}টির নাম দেওয়া হয়েছে` : `${bn(yearItem.target)}টির মধ্যে ${bn(yearItem.count)}টি হয়েছে`}</div></div>
+                    {yearItem && s.id !== "book" && <button type="button" aria-label="এক বাড়ান" disabled={busy} className={round + " bg-white"} onClick={() => save({ put: { ...yearItem, count: yearItem.count + 1 } })}>+১</button>}
                     <button type="button" className="px-4 h-11 rounded-full border border-slate-300 bg-white font-bold" onClick={() => (yearItem ? open(yearItem, true) : add(s.id, { ...items.find((i) => i.id === yid), id: yid, title: label, quarter: 0 }), setMore(true))}>{yearItem ? "বদলান" : "ঠিক করুন"}</button>
                   </div>
                 )}
@@ -145,7 +145,7 @@ export default function PlanScreen({ uid, onClose }) {
                     </button>
                     <button type="button" className="flex-1 min-w-0 text-left break-words min-h-[44px]" onClick={() => open(i)}>
                       <b style={{ opacity: i.done || i.hold ? 0.55 : 1 }}>{i.star ? "★ " : ""}{i.title}</b>
-                      <div className="text-slate-500">{i.hold ? (i.hold === "paused" ? "স্থগিত" : "বাদ") : i.done ? "সম্পন্ন" : i.target ? `${bn(i.count)} / ${bn(i.target)}` : "বাকি"}</div>
+                      <div className="text-slate-500">{i.hold ? (i.hold === "paused" ? "স্থগিত" : "বাদ") : i.done ? "সম্পন্ন" : i.target ? `${bn(i.count)} / ${bn(i.target)}` : "বাকি"}{i.author ? " · " + i.author : ""}</div>
                     </button>
                     {i.target > 0 && <button type="button" aria-label="এক বাড়ান" disabled={busy} className={round} onClick={() => save({ put: { ...i, count: i.count + 1 } })}>+১</button>}
                   </div>
@@ -169,11 +169,12 @@ export default function PlanScreen({ uid, onClose }) {
         <Sheet onClose={() => setForm(null)}>
           {alertBox}
           <b className="text-base">{items.some((i) => i.id === form.id) ? "লক্ষ্য সম্পাদনা" : "নতুন লক্ষ্য"}</b>
-          <input autoFocus aria-label="লক্ষ্য" placeholder="লক্ষ্য লিখুন" maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
+          <input autoFocus aria-label="লক্ষ্য" placeholder={form.section === "book" && form.id !== "ybook" ? "বইয়ের নাম" : "লক্ষ্য লিখুন"} maxLength={150} className={field} value={form.title} onChange={(e) => set("title", e.target.value)} />
+          {form.section === "book" && form.id !== "ybook" && <input aria-label="লেখক" placeholder="লেখক (ঐচ্ছিক)" maxLength={80} className={field} value={form.author || ""} onChange={(e) => set("author", e.target.value)} />}
           {!more ? <button type="button" className="h-11 font-bold" onClick={() => setMore(true)}>আরও ▾</button> : (
             <>
               <input aria-label="সংখ্যার লক্ষ্য" placeholder="সংখ্যার লক্ষ্য, যেমন 12" type="number" inputMode="numeric" className={field} value={form.target || ""} onChange={(e) => set("target", e.target.value)} />
-              {form.target > 0 && <input aria-label="হয়েছে কয়টি" placeholder="হয়েছে কয়টি" type="number" inputMode="numeric" className={field} value={form.count || ""} onChange={(e) => set("count", e.target.value)} />}
+              {form.target > 0 && form.id !== "ybook" && <input aria-label="হয়েছে কয়টি" placeholder="হয়েছে কয়টি" type="number" inputMode="numeric" className={field} value={form.count || ""} onChange={(e) => set("count", e.target.value)} />}
               <select aria-label="ত্রৈমাসিক" className={field} value={form.quarter} onChange={(e) => set("quarter", Number(e.target.value))}>{["পুরো বছর", ...ORD.map((o) => o + " ত্রৈমাসিক")].map((t, n) => <option key={n} value={n}>{t}</option>)}</select>
               <select aria-label="অবস্থা" className={field} value={form.hold || ""} onChange={(e) => set("hold", e.target.value)}><option value="">চলমান</option><option value="paused">স্থগিত</option><option value="dropped">বাদ</option></select>
               <textarea aria-label="নোট" placeholder="নোট" maxLength={500} className={field} value={form.note} onChange={(e) => set("note", e.target.value)} />

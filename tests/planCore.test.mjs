@@ -36,3 +36,11 @@ test("খাত লুকালে লক্ষ্য অন্যান্য-�
   assert.deepEqual(applySectionOp(p, { hide: "book" }).hidden, []);
   assert.equal(applySectionOp(p, { rename: { id: "other", name: "বাকি" } }).names.other, "বাকি");
 });
+
+test("টিক দেওয়া বই বছরের লক্ষ্যে গোনা হয়, লেখকের নাম থাকে", () => {
+  const goal = { ...a, id: "ybook", target: 2, count: 9 };
+  const l = cleanItems([goal, { ...a, done: true, author: " লেখক " }]);
+  assert.equal(l[0].count, 1);
+  assert.equal(l[1].author, "লেখক");
+  assert.equal(applyOp(l, { remove: "a1" })[0].count, 0);
+});
